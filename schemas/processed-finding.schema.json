@@ -1,0 +1,220 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/fabricanelo/ai-assisted-testing/schemas/processed-finding.schema.json",
+  "title": "Processed finding",
+  "description": "Written by the pipeline and the human reviewer, never by the model. It wraps one agent finding verbatim and adds the gate result and the human verdict.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "run_id",
+    "charter_id",
+    "agent_finding",
+    "agent_finding_sha256",
+    "gate"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9-]+/F-[0-9]+$",
+      "description": "<run_id>/<finding_id>"
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "charter_id": {
+      "type": "string"
+    },
+    "agent_finding": {
+      "description": "Copied verbatim from the agent output. Validated against agent-output.schema.json when the output is valid. Present as raw text when the output could not be parsed.",
+      "type": [
+        "object",
+        "string"
+      ]
+    },
+    "agent_finding_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Hash of the agent finding as received, so later tampering can be detected."
+    },
+    "gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "passed",
+        "checks",
+        "gate_version",
+        "checked_at"
+      ],
+      "properties": {
+        "passed": {
+          "type": "boolean"
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "check",
+              "passed"
+            ],
+            "properties": {
+              "check": {
+                "enum": [
+                  "schema_valid",
+                  "run_identity",
+                  "has_evidence",
+                  "evidence_ids_exist",
+                  "evidence_integrity",
+                  "run_artifacts_intact",
+                  "steps_in_action_log"
+                ]
+              },
+              "passed": {
+                "type": "boolean"
+              },
+              "detail": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "gate_version": {
+          "type": "string"
+        },
+        "checked_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "human_review": {
+      "type": "object",
+      "description": "Written by the human reviewer only. The gate result is hidden from the reviewer during review (see evaluation methodology).",
+      "required": [
+        "verdict",
+        "reviewer",
+        "reviewed_at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "verdict": {
+          "enum": [
+            "valid_listed",
+            "valid_unlisted",
+            "duplicate",
+            "incorrect",
+            "inconclusive"
+          ]
+        },
+        "rejection_reason": {
+          "enum": [
+            "misread_evidence",
+            "expected_behavior",
+            "unsupported_inference",
+            "environment_issue",
+            "not_reproducible"
+          ],
+          "description": "Required when verdict is incorrect."
+        },
+        "human_severity": {
+          "enum": [
+            "critical",
+            "major",
+            "minor",
+            "trivial"
+          ]
+        },
+        "matched_known_defect_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "match_confidence": {
+          "enum": [
+            "exact",
+            "ambiguous"
+          ]
+        },
+        "review_minutes": {
+          "type": "number",
+          "minimum": 0
+        },
+        "notes": {
+          "type": "string"
+        },
+        "reviewer": {
+          "type": "string"
+        },
+        "reviewed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "duplicate_of": {
+          "type": "string",
+          "description": "Processed-finding ID this one duplicates (required when verdict is duplicate)."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "verdict": {
+                "const": "duplicate"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "duplicate_of"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "verdict": {
+                "const": "incorrect"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "rejection_reason"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "verdict": {
+                "const": "inconclusive"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "notes"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "verdict": {
+                "const": "valid_listed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "matched_known_defect_ids"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

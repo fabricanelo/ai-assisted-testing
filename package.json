@@ -1,0 +1,30 @@
+{
+  "name": "ai-assisted-testing",
+  "version": "0.1.0",
+  "description": "AI-assisted exploratory testing through Playwright MCP, with deterministic evidence, an evidence gate and blind human review.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/gate.test.ts tests/review.test.ts",
+    "test:e2e": "tsx --test tests/session.e2e.test.ts tests/demo.e2e.test.ts",
+    "demo": "tsx demo/run-demo.ts",
+    "session": "tsx scripts/start-session.ts",
+    "gate": "tsx scripts/gate.ts",
+    "review": "tsx scripts/review.ts",
+    "env-check": "tsx scripts/env-check.ts"
+  },
+  "author": "Fabricio Canelo",
+  "license": "MIT",
+  "dependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@playwright/mcp": "0.0.80",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3"
+  },
+  "private": true
+}

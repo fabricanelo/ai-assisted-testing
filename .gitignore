@@ -1,0 +1,5 @@
+node_modules/
+.env
+runs/
+.playwright-mcp/
+demo-runs/

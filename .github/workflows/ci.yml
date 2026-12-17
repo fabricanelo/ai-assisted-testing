@@ -1,0 +1,54 @@
+# Type check, unit tests, and the end-to-end demo on the demo application in this repository.
+# Nothing here touches a third-party application or calls an AI model.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Unit tests (gate and review rules)
+        run: npm test
+
+      - name: Install the browser for the demo
+        run: npx playwright install --with-deps chromium
+
+      - name: End-to-end test on the demo application
+        run: npm run test:e2e
+
+      - name: Recorded demo run
+        run: npm run demo
+
+      - name: Keep the demo run as evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-run
+          path: demo-runs/
+          retention-days: 30

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Demo Newsletter</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1rem; color: #1f1f24; }
+    label { display: block; margin: 1rem 0 .25rem; }
+    input { padding: .5rem; width: 100%; box-sizing: border-box; }
+    button { margin-top: 1rem; padding: .5rem 1rem; }
+    .hint { color: #5a5a66; font-size: .9rem; }
+  </style>
+</head>
+<body>
+  <h1>Demo Newsletter</h1>
+  <!-- DEMO-02: the logo has no text alternative. -->
+  <img src="logo.svg" width="120" height="40">
+  <p class="hint">We send one email a month.</p>
+  <form id="subscribe">
+    <label for="email">Email</label>
+    <input id="email" name="email" type="text" autocomplete="email">
+    <button type="submit">Subscribe</button>
+  </form>
+  <p id="status" role="status"></p>
+  <script>
+    document.getElementById('subscribe').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const email = document.getElementById('email').value;
+      // DEMO-01: the API fails and the page says nothing to the user; the error only reaches the console.
+      const res = await fetch('/api/subscribe', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email }) });
+      if (!res.ok) { console.error('Subscription failed with status ' + res.status); return; }
+      document.getElementById('status').textContent = 'Subscribed.';
+    });
+  </script>
+</body>
+</html>
