@@ -39,11 +39,17 @@ export type Budgets = {
   maxToolResultChars: number;
   /** Tool results kept in full in the conversation; older ones are reduced to their action and evidence IDs. */
   keepFullResults: number;
+  /** Requests to the provider, retries and failed requests included. */
+  maxModelRequests: number;
 };
 
-export const DEFAULT_BUDGETS: Budgets = { maxTurns: 40, maxTokens: 400_000, maxWallMs: 20 * 60_000, maxToolResultChars: 24_000, keepFullResults: 2 };
+export const DEFAULT_BUDGETS: Budgets = { maxTurns: 40, maxTokens: 400_000, maxWallMs: 20 * 60_000, maxToolResultChars: 24_000, keepFullResults: 2, maxModelRequests: 100 };
 
-export type StopReason = 'finished' | 'turn_budget' | 'token_budget' | 'time_budget' | 'step_budget' | 'model_error' | 'no_progress';
+/**
+ * finished: the model ended the session. *_budget: a limit was reached. model_error: the provider failed (after one
+ * retry); this is not a decision of the agent. no_progress: the model answered without calling a tool three times.
+ */
+export type StopReason = 'finished' | 'turn_budget' | 'token_budget' | 'time_budget' | 'step_budget' | 'request_budget' | 'model_error' | 'no_progress';
 
 export type AgentRunConfig = {
   runId: string;
@@ -68,8 +74,13 @@ export type AgentSummary = {
   stop_reason: StopReason;
   stop_detail?: string;
   turns: number;
-  model_calls: number;
+  /** Requests sent to the provider, retries and failed requests included. */
+  model_requests: number;
+  /** Provider failures, by kind, whether a retry recovered or not. Kept apart from the agent's own behavior. */
+  provider_failures: Partial<Record<string, number>>;
   tool_calls: number;
+  /** Tool results whose page data was cut to maxToolResultChars (marked as cut in what the model saw). */
+  truncated_tool_results: number;
   findings: number;
   tokens: { prompt: number; completion: number; reasoning: number; turns_without_usage: number; estimated_for_budget: number };
   wall_ms: number;
@@ -205,7 +216,10 @@ export async function runAgent(cfg: AgentRunConfig): Promise<AgentSummary> {
   let notes = '';
   const tokens = { prompt: 0, completion: 0, reasoning: 0, turns_without_usage: 0, estimated_for_budget: 0 };
   let turns = 0;
-  let modelCalls = 0;
+  let modelRequests = 0;
+  let truncated = 0;
+  const providerFailures: Partial<Record<string, number>> = {};
+  const countFailure = (kind: string) => (providerFailures[kind] = (providerFailures[kind] ?? 0) + 1);
   let toolCalls = 0;
   let idle = 0;
   let stop: StopReason | null = null;
@@ -227,14 +241,21 @@ export async function runAgent(cfg: AgentRunConfig): Promise<AgentSummary> {
       stop = 'token_budget';
       break;
     }
+    if (modelRequests >= budgets.maxModelRequests) {
+      stop = 'request_budget';
+      break;
+    }
     turns += 1;
     const sent = compactHistory(messages, budgets.keepFullResults);
     let turn: ModelTurn;
     try {
-      modelCalls += 1;
       turn = await cfg.model.complete({ messages: sent, tools, maxTokens: cfg.maxOutputTokens ?? 4096, temperature });
+      modelRequests += turn.attempts ?? 1;
+      for (const k of turn.recoveredFailures ?? []) countFailure(k);
     } catch (err) {
       const kind = err instanceof ModelCallError ? err.kind : 'network';
+      modelRequests += err instanceof ModelCallError ? err.attempts : 1;
+      countFailure(kind);
       log({ turn: turns, model: cfg.model.id, error: { kind, message: err instanceof Error ? err.message : String(err) } });
       stop = 'model_error';
       stopDetail = `${kind}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300);
@@ -254,6 +275,8 @@ export async function runAgent(cfg: AgentRunConfig): Promise<AgentSummary> {
       turn: turns,
       model: cfg.model.id,
       latency_ms: turn.latencyMs,
+      requests: turn.attempts ?? 1,
+      ...(turn.recoveredFailures?.length ? { recovered_failures: turn.recoveredFailures } : {}),
       finish_reason: turn.finishReason,
       usage: turn.usage,
       reasoning_trace: turn.reasoningTrace,
@@ -312,6 +335,7 @@ export async function runAgent(cfg: AgentRunConfig): Promise<AgentSummary> {
       toolCalls += 1;
       // Every other name goes to the harness, which executes it, or refuses and logs it (unknown tools included).
       const result = call.name === 'accessibility_scan' ? await cfg.session.runAxe() : await cfg.session.callTool(call.name, call.arguments);
+      if (result.text.length > budgets.maxToolResultChars) truncated += 1;
       reply(formatToolResult(result, budgets.maxToolResultChars));
       if (result.status === 'refused' && /step budget/.test(result.text)) {
         stop = 'step_budget';
@@ -329,8 +353,10 @@ export async function runAgent(cfg: AgentRunConfig): Promise<AgentSummary> {
     stop_reason: stop!,
     ...(stopDetail ? { stop_detail: stopDetail } : {}),
     turns,
-    model_calls: modelCalls,
+    model_requests: modelRequests,
+    provider_failures: providerFailures,
     tool_calls: toolCalls,
+    truncated_tool_results: truncated,
     findings: findings.length,
     tokens,
     wall_ms: now() - started,

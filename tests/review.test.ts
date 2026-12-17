@@ -80,3 +80,15 @@ test('a review for an unknown finding is refused', () => {
   const r = apply(gatedRun(), [review({ id: 'unit-run/F-9', verdict: 'valid_unlisted' })]);
   assert.equal(r.errors.length, 1);
 });
+
+test('a run without findings gets a review sheet too, with nothing to review', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'review-empty-'));
+  writeJson(join(dir, 'run-manifest.json'), { run_id: 'unit-run', charter_id: 'UNIT-01' });
+  writeJson(join(dir, 'evidence-index.json'), []);
+  appendJsonLine(join(dir, 'action-log.jsonl'), { id: 'ACT-001', seq: 1, tool: 'browser_navigate', allowed: true, started_at: '', duration_ms: 1, arguments: {}, is_error: false, evidence_ids: [] });
+  sealRun(dir);
+  writeFileSync(join(dir, 'agent-output.json'), JSON.stringify({ run_id: 'unit-run', charter_id: 'UNIT-01', findings: [] }));
+  assert.equal(runGate(dir).findings_total, 0);
+  const { sheet } = buildReviewSheet(dir);
+  assert.match(sheet, /# Review sheet: unit-run/);
+});

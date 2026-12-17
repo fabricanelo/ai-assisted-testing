@@ -29,6 +29,10 @@ export type ModelTurn = {
   usage: Usage;
   latencyMs: number;
   reasoningTrace: 'reasoning_field' | 'think_tags' | 'none';
+  /** Requests sent to the provider for this turn, retries included (1 when there was no retry). */
+  attempts?: number;
+  /** Kinds of the failed requests that a retry recovered from. */
+  recoveredFailures?: FailureKind[];
 };
 
 export type CompletionRequest = { messages: Message[]; tools: ToolSpec[]; maxTokens: number; temperature: number };
@@ -43,6 +47,8 @@ export class ModelCallError extends Error {
   constructor(
     readonly kind: FailureKind,
     message: string,
+    /** Requests sent before giving up, retries included. */
+    readonly attempts = 1,
   ) {
     super(message);
     this.name = 'ModelCallError';
@@ -89,6 +95,8 @@ export class ScriptedModel implements ChatModel {
       usage: out.usage ?? {},
       latencyMs: out.latencyMs ?? 0,
       reasoningTrace: out.reasoningTrace ?? 'none',
+      ...(out.attempts ? { attempts: out.attempts } : {}),
+      ...(out.recoveredFailures ? { recoveredFailures: out.recoveredFailures } : {}),
     };
   }
 }

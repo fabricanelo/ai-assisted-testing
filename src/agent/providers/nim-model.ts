@@ -36,13 +36,15 @@ export class NimChatModel implements ChatModel {
     };
     const call = () => chat(this.config, body, { fetchImpl: this.options.fetchImpl, env: this.options.env, timeoutMs: this.options.timeoutMs ?? 120_000 });
     let r = await call();
+    let attempts = 1;
     const first = classifyHttpFailure(r);
     if (first === 'rate_limited' || first === 'unavailable' || first === 'timeout') {
       await new Promise((ok) => setTimeout(ok, this.options.retryDelayMs ?? 20_000));
       r = await call();
+      attempts = 2;
     }
     const failure = classifyHttpFailure(r);
-    if (failure) throw new ModelCallError(failure, `HTTP ${r.status}: ${(r.error ?? '').slice(0, 300)}`);
+    if (failure) throw new ModelCallError(failure, `HTTP ${r.status}: ${(r.error ?? '').slice(0, 300)}`, attempts);
 
     const info = completionInfo(r);
     return {
@@ -57,6 +59,8 @@ export class NimChatModel implements ChatModel {
       usage: { prompt: info.tokens.prompt, completion: info.tokens.completion, reasoning: info.tokens.reasoning },
       latencyMs: r.latencyMs,
       reasoningTrace: info.reasoning_trace as ModelTurn['reasoningTrace'],
+      attempts,
+      ...(attempts > 1 && first ? { recoveredFailures: [first] } : {}),
     };
   }
 }

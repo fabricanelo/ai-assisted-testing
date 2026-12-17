@@ -151,6 +151,7 @@ test('a model error ends the run with its kind, and the run files are still comp
   const cfg = base({ model });
   const s = await runAgent(cfg);
   assert.equal(s.stop_reason, 'model_error');
+  assert.deepEqual(s.provider_failures, { unavailable: 1 });
   assert.match(s.stop_detail ?? '', /^unavailable/);
   assert.match(readFileSync(join(cfg.runDir, 'model-log.jsonl'), 'utf8'), /"kind":"unavailable"/);
   assert.equal(output(cfg.runDir).findings.length, 0);
@@ -176,6 +177,8 @@ test('NIM adapter: only free models, tool calls parsed, one retry on 503, and th
   const model = new NimChatModel({ model: 'nvidia/nemotron-3.5-bolt-e4b', fetchImpl, env, retryDelayMs: 0 });
   const turn = await model.complete({ messages: [{ role: 'user', content: 'go' }], tools: [{ name: 'browser_navigate', description: 'n', parameters: { type: 'object' } }], maxTokens: 512, temperature: 0 });
   assert.equal(calls.length, 2);
+  assert.equal(turn.attempts, 2);
+  assert.deepEqual(turn.recoveredFailures, ['unavailable']);
   assert.deepEqual(turn.toolCalls[0].arguments, { url: 'http://127.0.0.1:4400/' });
   assert.equal(calls[1].body.tools[0].type, 'function');
 
@@ -200,4 +203,41 @@ test('the versioned prompt file is exactly the prompt the loop sends', async () 
   const file = readFileSync(join(__dirname, '..', 'agent', 'prompts', `${PROMPT_VERSION}.md`), 'utf8');
   const block = file.match(/```text\n([\s\S]*)\n```/)![1];
   assert.equal(block, systemPrompt('{charter}', '{app_url}', DEFAULT_BUDGETS));
+});
+
+test('retries and failed provider requests count against the request budget and are reported apart from the agent', async () => {
+  const flaky = new ScriptedModel(() => ({ toolCalls: [{ name: 'browser_snapshot', arguments: {} }], attempts: 2, recoveredFailures: ['rate_limited'] }));
+  const s = await runAgent(base({ model: flaky, budgets: { maxModelRequests: 6 } }));
+  assert.equal(s.stop_reason, 'request_budget');
+  assert.equal(s.turns, 3);
+  assert.equal(s.model_requests, 6);
+  assert.deepEqual(s.provider_failures, { rate_limited: 3 });
+
+  const failing = { id: 'nvidia-nim/x', complete: async () => Promise.reject(new ModelCallError('timeout', 'no response', 2)) };
+  const f = await runAgent(base({ model: failing }));
+  assert.equal(f.model_requests, 2, 'both the request and its retry are counted');
+  assert.deepEqual(f.provider_failures, { timeout: 1 });
+});
+
+test('a cut tool result is marked for the model and counted in the summary', async () => {
+  const seen: Message[][] = [];
+  const model = new ScriptedModel((req, n) => {
+    seen.push(req.messages);
+    return n === 0 ? { toolCalls: [{ name: 'browser_snapshot', arguments: {} }] } : { toolCalls: [{ name: 'finish_exploration', arguments: { notes: '' } }] };
+  });
+  const s = await runAgent(base({ model, session: new FakeSession('x'.repeat(500)), budgets: { maxToolResultChars: 100 } }));
+  assert.equal(s.truncated_tool_results, 1);
+  assert.match((seen[1].find((m) => m.role === 'tool') as { content: string }).content, /\[… 400 more characters not shown\]/);
+});
+
+test('the pilot schedule is balanced between the two builds and shuffled', async () => {
+  const { makeSchedule } = await import('../scripts/pilot');
+  const s = makeSchedule('p', 3);
+  assert.deepEqual(s.map((x) => x.session), ['p-s1', 'p-s2', 'p-s3', 'p-s4', 'p-s5', 'p-s6']);
+  assert.equal(s.filter((x) => x.build === 'regular').length, 3);
+  assert.equal(s.filter((x) => x.build === 'with-defects').length, 3);
+  const orders = new Set(Array.from({ length: 20 }, () => makeSchedule('p', 3).map((x) => x.build).join(',')));
+  assert.ok(orders.size > 1, 'the order changes between pilots');
+  // With a fixed random source the shuffle is deterministic (Fisher-Yates).
+  assert.deepEqual(makeSchedule('p', 1, () => 0).map((x) => x.build), ['with-defects', 'regular']);
 });

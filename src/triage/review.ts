@@ -1,4 +1,4 @@
-import { readdirSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { readJson, runPaths, writeJson, type EvidenceItem } from '../shared/run-files';
 import { formatErrors, validateProcessed } from '../shared/schemas';
@@ -7,6 +7,7 @@ type Processed = { id: string; agent_finding: any; gate: unknown; human_review?:
 
 function loadProcessed(runDir: string): { file: string; data: Processed }[] {
   const dir = runPaths(runDir).processedDir;
+  if (!existsSync(dir)) return []; // a run without findings: the gate wrote no processed files
   return readdirSync(dir)
     .filter((f) => f.endsWith('.json'))
     .sort((a, b) => Number(a.match(/\d+/)![0]) - Number(b.match(/\d+/)![0]))
