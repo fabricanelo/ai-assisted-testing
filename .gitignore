@@ -3,3 +3,6 @@ node_modules/
 runs/
 .playwright-mcp/
 demo-runs/
+probe-results/
+.env*
+!.env.example

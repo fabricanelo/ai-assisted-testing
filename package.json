@@ -4,13 +4,14 @@
   "description": "AI-assisted exploratory testing through Playwright MCP, with deterministic evidence, an evidence gate and blind human review.",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/gate.test.ts tests/review.test.ts",
+    "test": "tsx --test tests/gate.test.ts tests/review.test.ts tests/providers.test.ts",
     "test:e2e": "tsx --test tests/session.e2e.test.ts tests/demo.e2e.test.ts",
     "demo": "tsx demo/run-demo.ts",
     "session": "tsx scripts/start-session.ts",
     "gate": "tsx scripts/gate.ts",
     "review": "tsx scripts/review.ts",
-    "env-check": "tsx scripts/env-check.ts"
+    "env-check": "tsx scripts/env-check.ts",
+    "probe:models": "tsx scripts/probe-models.ts"
   },
   "author": "Fabricio Canelo",
   "license": "MIT",
