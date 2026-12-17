@@ -90,6 +90,16 @@ The agent prompt is versioned in [agent/prompts](agent/prompts). The agent recei
 
 **Trust model of the hashes.** When a run closes, the harness writes the SHA-256 of every evidence file into the evidence index, and the hashes of the evidence index and the action log into the run manifest. The gate recomputes them all. This detects any change made **after** the run to the evidence, the index or the log, as long as the manifest is intact. It is **not** an independent signature: anyone who can write to the run directory can replace the evidence and rewrite the index and the manifest consistently, and the gate would not notice. To make a run tamper-evident against that, its manifest hash must be kept somewhere the agent and the run directory cannot reach (a CI artifact, a commit, a signature). The agent itself has no write access to evidence: it only reaches the harness's HTTP API.
 
+## Systems under test
+
+The harness works against any web application: pass its address with `--app` (and an API origin with `--api`, if the browser needs to reach one).
+
+| Where runs come from | Who can reproduce them |
+|---|---|
+| The demo application in `demo/` | Anyone, with this repository alone (`npm run demo`) |
+| An application you run yourself | You, with `npm run session -- --app <your url>` |
+| My private practice lab (a separate application with synthetic data and known defects, kept private so evaluated agents never see its defect list) | Only with access to that lab. No runs against it are published yet; when they are, they will be labeled as such |
+
 ## Results
 
 Measured results, kept apart from goals: [docs/results.md](docs/results.md). In short: the unit tests and the end-to-end demo pass, in CI on every push.
