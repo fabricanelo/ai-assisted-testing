@@ -76,7 +76,7 @@ npm run pilot -- --lab-dir ../qa-practice-lab --charter-file <charter.md> --char
 npm run pilot -- ... --dry-run    # scripted model, no key: checks the orchestration only
 ```
 
-Six sessions by default: three on the lab's regular build and three on its build with known defects, in a random order, with the same model, charter, tools, configuration and budgets (50 actions, 60 turns, 120 provider requests, 400,000 tokens, 15 minutes). The agent gets the same URL and charter in every session and is never told the build. Which session ran which build is written only to `schedule.sealed.json`, outside the session folders, to be opened after the blind human review. The agent's original output (`agent-output.json`) is kept as written; the gate only reads it. This is a feasibility pilot, not the evaluation experiment.
+Six sessions by default: three on the lab's regular build and three on its build with known defects, in a random order, with the same model, charter, tools, configuration and budgets (50 actions, 60 turns, 120 provider requests, 400,000 tokens, 15 minutes). The agent gets the same URL and charter in every session and is never told the build. Which session ran which build is written only to `schedule.sealed.json`, outside the session folders, to be opened after the blind human review. The agent's original output (`agent-output.json`) is kept as written; the gate only reads it. This is a feasibility pilot, not the evaluation experiment. Its scoring rules were fixed before any real session: [pilot-protocol.md](pilot-protocol.md).
 
 ## What a run leaves behind
 
