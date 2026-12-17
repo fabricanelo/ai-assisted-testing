@@ -2,7 +2,7 @@
 
 Using AI to test software, and testing the AI that does it.
 
-> **Status: proof of concept.** The harness, deterministic evidence capture, evidence gate and blind human-review tooling are implemented and tested, and the whole pipeline runs end to end on a demo application included here. The autonomous LLM agent loop and the evaluation experiment are **not built yet**. There are no reliability results.
+> **Status: proof of concept.** The harness, deterministic evidence capture, evidence gate and blind human-review tooling are implemented and tested, and the whole pipeline runs end to end on a demo application included here. The autonomous agent loop is implemented and tested **offline, with a scripted model**; it has **not yet been run with a real language model**. The evaluation experiment has not run. There are no reliability results.
 
 ## The idea
 
@@ -37,7 +37,7 @@ An AI agent explores a web application through a browser it controls with **Play
                  [6] Blind human review ──► valid / duplicate / incorrect / inconclusive
 ```
 
-Details: [MVP design](docs/mvp-design.md) · [Evaluation methodology](docs/evaluation-methodology.md) · [Project charter](docs/project-charter.md) · [Agent output schema](schemas/agent-output.schema.json) · [Processed finding schema](schemas/processed-finding.schema.json)
+Details: [MVP design](docs/mvp-design.md) · [Agent loop](docs/agent.md) · [Model providers and probes](docs/providers.md) · [Evaluation methodology](docs/evaluation-methodology.md) · [Project charter](docs/project-charter.md) · [Agent output schema](schemas/agent-output.schema.json) · [Processed finding schema](schemas/processed-finding.schema.json)
 
 ## Try it
 
@@ -49,6 +49,7 @@ npx playwright install chromium
 npm test            # unit tests: every gate check and review rule
 npm run test:e2e    # end to end on the demo application
 npm run demo        # the same run, kept in demo-runs/demo-001/
+npm run demo:agent  # the autonomous loop with a scripted model, kept in demo-runs/agent-demo-001/
 ```
 
 `npm run demo` starts the [demo application](demo/DEFECTS.md) (one page with two planted defects), drives it through the real harness and Playwright MCP, writes an agent output, runs the gate and builds the blind review sheet. Open `demo-runs/demo-001/`:
@@ -63,6 +64,8 @@ npm run demo        # the same run, kept in demo-runs/demo-001/
 | `review/review-sheet.md` | The blind review sheet a person fills in |
 
 The agent in the demo is a **fixed script**, not a language model. It exists to show that the pipeline works and that the gate rejects what it must. It says nothing about how well an AI explores or reports.
+
+`npm run demo:agent` runs the [autonomous loop](docs/agent.md) on the same application, with a scripted policy in place of the model: it sees only what a model would see (the system prompt and the tool results) and answers with tool calls. Its two findings go through the same gate and review sheet. This checks the loop's plumbing (tools, budgets, model log, finding validation, protection of page data), not any model's judgment.
 
 ### Running a session with your own agent
 
@@ -106,7 +109,7 @@ Measured results, kept apart from goals: [docs/results.md](docs/results.md). In 
 
 ## Limitations
 
-- **No autonomous agent loop yet.** Sessions are driven through the harness's HTTP API by a person, a script, or an LLM connected by hand.
+- **The autonomous loop has not run with a real model yet.** It is tested with a scripted model only. The model probes check what free endpoints can do (tool calling, structured output, images, context); they say nothing about defect detection.
 - **No reliability numbers.** Precision, recall, hallucination rate and consistency need the [evaluation experiment](docs/evaluation-methodology.md), which has not run.
 - **The gate checks that evidence is real, not that it supports the conclusion.** A misread screenshot passes the gate by design; the human review is there for that.
 - **The hashes are integrity checks against the manifest, not signatures.** See the trust model above.
@@ -120,8 +123,10 @@ src/harness/       MCP client and Playwright MCP server sharing one browser cont
 src/gate/          the evidence gate
 src/triage/        blind review sheet and schema-validated verdicts
 src/shared/        run file layout, schema loading
-scripts/           command-line entry points: session, gate, review, env-check
-demo/              demo application with planted defects, and the scripted end-to-end run
+src/agent/         autonomous loop, model interface, scripted model, NVIDIA NIM adapter (free endpoints only)
+src/probe/         shared logic of the model probes: variants, failure kinds, latency
+scripts/           command-line entry points: session, gate, review, env-check, probes, agent
+demo/              demo application with planted defects, the scripted end-to-end run, and the loop's scripted demo
 agent/             versioned prompts and exploration charters
 schemas/           what the model may write, and what only the pipeline writes
 tests/             unit tests and the end-to-end test

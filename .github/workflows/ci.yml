@@ -1,5 +1,5 @@
 # Type check, unit tests, and the end-to-end demo on the demo application in this repository.
-# Nothing here touches a third-party application or calls an AI model.
+# Nothing here touches a third-party application or calls an AI model: the agent loop runs with a scripted model.
 name: CI
 
 on:
@@ -33,7 +33,7 @@ jobs:
       - name: Type check
         run: npm run typecheck
 
-      - name: Unit tests (gate and review rules)
+      - name: Unit tests (gate, review, provider client, probes and agent loop, all offline)
         run: npm test
 
       - name: Install the browser for the demo
@@ -44,6 +44,9 @@ jobs:
 
       - name: Recorded demo run
         run: npm run demo
+
+      - name: Recorded agent loop run (scripted model, no language model)
+        run: npm run demo:agent
 
       - name: Keep the demo run as evidence
         if: ${{ !cancelled() }}

@@ -6,3 +6,5 @@ demo-runs/
 probe-results/
 .env*
 !.env.example
+# Runs against private applications stay on the machine that ran them
+runs-local/
