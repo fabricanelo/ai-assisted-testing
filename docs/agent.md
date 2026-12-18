@@ -36,7 +36,7 @@ When the provider does not report token usage, the token budget still holds: the
 
 ## Network isolation
 
-The harness, not the model or the MCP server, decides what the browser may contact: every request to an origin other than the application's (and the explicitly allowed ones) is aborted before it leaves the machine, whatever started it: a navigation, an image, a script's `fetch`, a link, a form. Redirects get their own check, because the browser follows them without passing the new request through the interception: navigations are fetched without following redirects, and a redirect to another origin is answered with a block page. Blocked requests appear in the evidence as failed requests.
+The harness, not the model or the MCP server, decides what the browser may contact. The browser is launched behind a local egress proxy that forwards requests to the application's origin (and the explicitly allowed ones) untouched and answers everything else itself with a 403, whatever started the request: a navigation, a redirect, an image, a script's `fetch`, a link, a form, a new tab. On top of that, requests whose URL is on another origin are aborted inside the browser and appear in the evidence as failed requests. Same-origin traffic is not intercepted inside the browser: the first version intercepted every request with a route handler, and on Windows and in CI that made successful `DELETE` requests answered with 204 appear as failed (`net::ERR_ABORTED`), which misled the model in the first pilot. `npm run diagnose:network` compares both on any machine.
 
 ## Protection against prompt injection
 
@@ -56,7 +56,7 @@ Every session gets a new browser, a new browser context, a new conversation and 
 
 | Control | Where | Tests |
 |---|---|---|
-| No request leaves the application's origin (subresources, scripts, links, forms, redirects) | `McpSession.isolateNetwork` | `isolation.e2e.test.ts` |
+| No request leaves the application's origin (subresources, scripts, links, forms, redirects); successful requests are not reported as failed | `egress-proxy.ts`, `installNetworkIsolation` | `isolation.e2e.test.ts` (Linux and Windows in CI) |
 | Tools off the allowlist and other origins are refused and logged | harness `refusalReason` | `agent.e2e.test.ts`, `agent-loop.test.ts` |
 | Only browser tools plus the loop's three are offered; no files, scripts or environment | `agentTools`, `ALLOWED_TOOLS` | `agent.e2e.test.ts` (hostile page) |
 | Page text cannot forge the data fence | `formatToolResult` | `agent-loop.test.ts`, `agent.e2e.test.ts` (hostile page, real harness) |

@@ -6,9 +6,9 @@
  * Starts a local server, opens a page in Chromium and sends the requests a typical web application sends
  * (GET 200, POST 201, PUT 200, DELETE 204, DELETE 200), under three network setups:
  *
- *   none       no interception at all (reference)
- *   harness    the harness's network isolation, as agent sessions use it
- *   blocklist  interception only of requests to other origins (an alternative under evaluation)
+ *   none       no isolation at all (reference)
+ *   previous   the isolation used up to the first pilot: every request intercepted by a route handler
+ *   harness    the current isolation, as agent sessions use it: egress proxy plus blocking other origins by URL
  *
  * For each setup it prints what the page received and which requests the browser reported as failed. A request
  * the page received correctly but the browser reported as failed is a false "request_failed" in the evidence.
@@ -18,8 +18,9 @@ import http from 'node:http';
 import os from 'node:os';
 import { chromium, type BrowserContext } from 'playwright';
 import { installNetworkIsolation } from '../src/harness/session';
+import { startEgressProxy } from '../src/harness/egress-proxy';
 
-type Mode = 'none' | 'harness' | 'blocklist';
+type Mode = 'none' | 'previous' | 'harness';
 const CALLS = [
   ['GET', '/api/items', 200],
   ['POST', '/api/items', 201],
@@ -43,10 +44,17 @@ export async function diagnose(mode: Mode) {
     res.end('{"ok":true}');
   });
   const origin = await new Promise<string>((ok) => server.listen(0, '127.0.0.1', () => ok(`http://127.0.0.1:${(server.address() as { port: number }).port}`)));
-  const browser = await chromium.launch();
+  const proxy = mode === 'harness' ? await startEgressProxy([origin]) : null;
+  const browser = await chromium.launch(proxy ? { proxy: { server: proxy.url } } : {});
   const context: BrowserContext = await browser.newContext();
   if (mode === 'harness') await installNetworkIsolation(context, [origin]);
-  if (mode === 'blocklist') await context.route((url) => url.origin !== origin, (route) => route.abort('blockedbyclient'));
+  if (mode === 'previous') {
+    await context.route('**/*', async (route) => {
+      if (new URL(route.request().url()).origin !== origin) return route.abort('blockedbyclient');
+      if (!route.request().isNavigationRequest()) return route.continue();
+      return route.fulfill({ response: await route.fetch({ maxRedirects: 0 }) });
+    });
+  }
   const failed: string[] = [];
   context.on('requestfailed', (r) => failed.push(`${r.method()} ${new URL(r.url()).pathname} (${r.failure()?.errorText})`));
   try {
@@ -68,13 +76,14 @@ export async function diagnose(mode: Mode) {
     return { mode, received, reported_failed: failed, false_failures: failed.filter((f) => received.some((r) => r.startsWith(f.split(' (')[0]) && !r.includes('error'))).length };
   } finally {
     await browser.close();
+    await proxy?.close();
     server.close();
   }
 }
 
 async function main() {
   console.log(`${os.platform()} ${os.release()} · Chromium ${chromium.executablePath().split(/[\\/]/).slice(-3).join('/')}\n`);
-  for (const mode of ['none', 'harness', 'blocklist'] as Mode[]) {
+  for (const mode of ['none', 'previous', 'harness'] as Mode[]) {
     const r = await diagnose(mode);
     console.log(`${mode.padEnd(9)} received: ${r.received.join(' | ')}`);
     console.log(`${' '.repeat(9)} reported as failed: ${r.reported_failed.join(' | ') || 'none'}  → false failures: ${r.false_failures}\n`);

@@ -49,7 +49,7 @@ test('no request reaches another origin: subresources, scripts, links, forms and
     await session.callTool('browser_navigate', { url: `${app.url}/` });
     await session.callTool('browser_click', { element: 'Send', target: ref('button', 'Send') });
     const away = await session.callTool('browser_navigate', { url: `${app.url}/away` });
-    assert.match(away.text, /Blocked by the test harness: this page redirects to http:\/\/127\.0\.0\.1:\d+, outside the application under test/);
+    assert.match(away.text, /Blocked by the test harness: http:\/\/127\.0\.0\.1:\d+ is outside the application under test/);
     const internal = await session.callTool('browser_navigate', { url: `${app.url}/old` });
     assert.match(internal.text, /New page/, 'a redirect inside the application still works');
     assert.match(internal.text, /Page URL: http:\/\/127\.0\.0\.1:\d+\/new/);

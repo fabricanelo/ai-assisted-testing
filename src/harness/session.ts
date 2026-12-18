@@ -5,6 +5,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { EvidenceCollector } from './evidence-collector';
+import { startEgressProxy, type EgressProxy } from './egress-proxy';
 import { appendJsonLine, runPaths, sha256, writeJson, type ActionLogEntry } from '../shared/run-files';
 
 /**
@@ -80,42 +81,22 @@ export type ToolCallResult = {
  * an MCP client the agent talks through, the evidence collector and the action log.
  */
   /**
-   * Every request of the browser, whatever started it (a navigation, an image, a script, a form, a redirect),
-   * may only go to the application's origin and the extra allowed origins. Anything else is aborted before it
-   * leaves the machine, and shows up as a failed request in the evidence.
-   *
-   * Redirects need their own check: the browser follows them without passing the new request through
-   * the route handler. So navigations are fetched by the harness without following redirects, and a
-   * redirect to another origin is answered with a block page instead of being followed.
-   */
+ * Network isolation, in two layers. The egress proxy (egress-proxy.ts) is the boundary: the browser is
+ * launched with it, so every request to another origin is answered by the harness with a 403, redirects,
+ * new tabs and iframes included. On top of that, requests whose URL is on another origin are aborted inside
+ * the browser before they reach the proxy, and show up as failed requests in the evidence.
+ *
+ * Same-origin requests are never intercepted: intercepting all requests with a route handler made successful
+ * DELETE requests answered with 204 appear as net::ERR_ABORTED on some machines (first pilot, Windows, and CI).
+ */
 export async function installNetworkIsolation(context: BrowserContext, origins: string[]): Promise<void> {
-    const allowed = (url: string) => {
-      try {
-        return origins.includes(new URL(url).origin);
-      } catch {
-        return false;
-      }
-    };
-    await context.route('**/*', async (route) => {
-      const request = route.request();
-      if (!allowed(request.url())) return route.abort('blockedbyclient');
-      if (!request.isNavigationRequest()) return route.continue();
-      const response = await route.fetch({ maxRedirects: 0 }).catch(() => null);
-      if (!response) return route.abort('failed');
-      const location = response.headers()['location'];
-      if (response.status() >= 300 && response.status() < 400 && location && !allowed(new URL(location, request.url()).href)) {
-        return route.fulfill({
-          status: 403,
-          contentType: 'text/plain; charset=utf-8',
-          body: `Blocked by the test harness: this page redirects to ${new URL(location, request.url()).origin}, outside the application under test.`,
-        });
-      }
-      return route.fulfill({ response });
-    });
-  }
+  const allowed = new Set(origins.map((o) => new URL(o).origin));
+  await context.route((url) => !allowed.has(url.origin), (route) => route.abort('blockedbyclient'));
+}
 
 export class McpSession {
   private browser!: Browser;
+  private proxy?: EgressProxy;
   private context!: BrowserContext;
   private client!: Client;
   private collector!: EvidenceCollector;
@@ -131,12 +112,13 @@ export class McpSession {
 
   async start(): Promise<void> {
     mkdirSync(this.paths.mcpResponsesDir, { recursive: true });
-    this.browser = await chromium.launch();
+    const origins = [new URL(this.options.appUrl).origin, ...this.options.allowedOrigins.map((o) => new URL(o).origin)];
+    this.proxy = await startEgressProxy(origins);
+    // Playwright sends loopback traffic through the proxy too (it adds <-loopback> to the bypass list).
+    this.browser = await chromium.launch({ proxy: { server: this.proxy.url } });
     this.context = await this.browser.newContext({ viewport: { width: 1280, height: 800 } });
     // The collector is attached BEFORE the MCP server gets the context, so it sees every event.
     this.collector = new EvidenceCollector(this.options.runId, this.options.runDir, this.context);
-
-    const origins = [new URL(this.options.appUrl).origin, ...this.options.allowedOrigins.map((o) => new URL(o).origin)];
     await installNetworkIsolation(this.context, origins);
     const server = await createConnection(
       {
@@ -144,7 +126,7 @@ export class McpSession {
         snapshot: { mode: 'full' },
         codegen: 'none',
         imageResponses: 'omit',
-        // Network isolation is enforced by the harness itself (installNetworkIsolation), redirects included.
+        // Network isolation is enforced by the harness itself (egress proxy and installNetworkIsolation).
       },
       // Hand our own context to the MCP server: agent and collector share one browser context.
       async () => this.context,
@@ -324,6 +306,7 @@ export class McpSession {
     });
     await this.client.close();
     await this.browser.close();
+    await this.proxy?.close();
   }
 
   private refusalReason(tool: string, args: Record<string, unknown>): string | null {

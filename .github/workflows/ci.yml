@@ -55,3 +55,28 @@ jobs:
           name: demo-run
           path: demo-runs/
           retention-days: 30
+
+  # The first pilot ran on Windows, where the previous network isolation reported successful requests as
+  # failed. The harness's isolation and the loop's end-to-end tests run there too.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install the browser
+        run: npx playwright install chromium
+
+      - name: Network diagnostic (no isolation, previous isolation, current isolation)
+        run: npm run diagnose:network
+
+      - name: Network isolation and agent loop end to end
+        run: npx tsx --test tests/isolation.e2e.test.ts tests/agent.e2e.test.ts
