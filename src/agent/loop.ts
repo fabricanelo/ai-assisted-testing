@@ -298,6 +298,8 @@ export async function runAgent(cfg: AgentRunConfig): Promise<AgentSummary> {
   /** The conversation, one entry per turn: the model's message, the tool replies and any harness notice. */
   const history: Message[][] = [];
   const findings: Record<string, unknown>[] = [];
+  /** Findings refused by the session checks, kept whole for the human review (refused-findings.json). */
+  const refusedFindings: Record<string, unknown>[] = [];
   let notes = '';
   const tokens = { prompt: 0, completion: 0, reasoning: 0, turns_without_usage: 0, estimated_for_budget: 0 };
   const promptPerTurn: number[] = [];
@@ -504,6 +506,8 @@ export async function runAgent(cfg: AgentRunConfig): Promise<AgentSummary> {
         const title = String((finding as { title?: unknown }).title ?? '');
         if (!check.ok) {
           guardStats.findings.rejected[check.reason] = (guardStats.findings.rejected[check.reason] ?? 0) + 1;
+          const { finding_id: _unnumbered, ...candidate } = finding;
+          refusedFindings.push({ candidate_id: `R-${refusedFindings.length + 1}`, turn: turns, reason: check.reason, message: check.message, finding: candidate });
           log({ turn: turns, guard: 'finding', verdict: 'rejected', reason: check.reason, title: title.slice(0, 140), detail: check.message.slice(0, 400) });
           reply(`Finding not recorded: ${check.message}`);
           continue;
@@ -630,6 +634,9 @@ export async function runAgent(cfg: AgentRunConfig): Promise<AgentSummary> {
   }
 
   writeJson(paths.agentOutput, { run_id: cfg.runId, charter_id: cfg.charterId, findings, ...(notes ? { notes } : {}) });
+  // Not part of the agent's output and never seen by the gate: candidates for the reviewers to judge too, so that
+  // true positives the checks suppressed can be counted.
+  writeJson(join(cfg.runDir, 'refused-findings.json'), { run_id: cfg.runId, note: 'Findings that record_finding refused (unknown IDs, quotes not in the cited evidence, possible duplicates). Review them like the others: a valid one here is a true positive the checks suppressed.', candidates: refusedFindings });
   const summary: AgentSummary = {
     agent_version: AGENT_VERSION,
     prompt_version: PROMPT_VERSION,

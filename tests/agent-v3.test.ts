@@ -361,4 +361,9 @@ test('in the loop: refused findings keep no number, are counted by reason, and t
   assert.equal(replies.filter((r) => r.startsWith('Finding not recorded:')).length, 3);
   assert.equal(JSON.parse(readFileSync(join(runDir, 'agent-output.json'), 'utf8')).findings[0].finding_id, 'F-1');
   assert.equal(logOf(runDir).filter((e) => e.guard === 'finding' && e.verdict === 'rejected').length, 3);
+  // Nothing is lost: every refused candidate is kept whole for the reviewers.
+  const refused = JSON.parse(readFileSync(join(runDir, 'refused-findings.json'), 'utf8')).candidates;
+  assert.deepEqual(refused.map((r: { candidate_id: string; reason: string }) => [r.candidate_id, r.reason]), [['R-1', 'possible_duplicate'], ['R-2', 'quote_not_in_evidence'], ['R-3', 'unknown_evidence']]);
+  assert.equal(refused[1].finding.title, 'Counter shows a wrong value');
+  assert.equal(refused[1].finding.finding_id, undefined, 'a refused candidate takes no finding number');
 });
