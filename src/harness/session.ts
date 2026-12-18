@@ -34,7 +34,7 @@ export function validateManifestExtra(extra: unknown): ManifestExtra {
 /** The harness's own accessibility scan. Not an MCP tool, but logged and budgeted like one. */
 const AXE_TOOL = 'harness_axe_scan';
 
-export const HARNESS_VERSION = '0.4.0';
+export const HARNESS_VERSION = '0.5.0'; // 0.5: egress proxy, instrument events, bodiless answers (first pilot ran on 0.4)
 
 /**
  * MCP tools the agent may use. Everything else is refused and logged.
