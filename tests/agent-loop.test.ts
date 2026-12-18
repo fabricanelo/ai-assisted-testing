@@ -114,20 +114,22 @@ test('findings are validated against the real schema; the model cannot set verdi
   const valid = {
     title: 'Search returns no results for an existing title',
     page: 'books - search',
-    observed: [{ statement: 'The list is empty after searching "Dune"', evidence_ids: ['EV-run-1-1'] }],
+    observed: [{ statement: 'The list is empty after searching for Dune', evidence_ids: ['EV-run-1-1'] }],
     ai_interpretation: { expected_behavior: 'Dune is listed', actual_behavior: 'Empty list', proposed_severity: 'major', confidence: 'medium' },
     reproduction_steps: [{ step: 'Search for Dune', action_log_ref: 'ACT-001' }],
   };
   const replies: string[] = [];
   const model = new ScriptedModel((req, n) => {
     const last = req.messages.at(-1);
-    if (last?.role === 'tool') replies.push(last.content);
+    if (last?.role === 'tool' && /^(Finding|Recorded)/.test(last.content)) replies.push(last.content);
     const attempts = [
       { ...valid, human_verdict: 'valid' },
       { ...valid, observed: [{ statement: 'x', evidence_ids: ['made-up'] }] },
       { ...valid, finding_id: 'F-99' },
     ];
-    return n < 3 ? { toolCalls: [{ name: 'record_finding', arguments: attempts[n] }] } : { toolCalls: [{ name: 'finish_exploration', arguments: { notes: 'search checked' } }] };
+    // The first action produces the evidence (EV-run-1-1) and the action (ACT-001) the finding cites.
+    if (n === 0) return { toolCalls: [{ name: 'browser_snapshot', arguments: {} }] };
+    return n < 4 ? { toolCalls: [{ name: 'record_finding', arguments: attempts[n - 1] }] } : { toolCalls: [{ name: 'finish_exploration', arguments: { notes: 'search checked' } }] };
   });
   const cfg = base({ model });
   const s = await runAgent(cfg);

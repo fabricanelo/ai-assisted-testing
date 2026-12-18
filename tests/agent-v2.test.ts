@@ -303,7 +303,8 @@ test('pilot-01 patterns: the routine is recognized when the item rotates and whe
     if (n === 0) return { toolCalls: [{ name: 'browser_navigate', arguments: { url: `${APP}/items` } }] };
     const i = items[Math.floor((n - 1) / 4) % items.length];
     const steps = [`Take button for "${i}"`, 'Mine', `Give back button for "${i}"`, 'Items'];
-    return { toolCalls: [{ name: 'browser_click', arguments: { element: steps[(n - 1) % 4].replace(/ button for "(\w)"/, ' $1').replace(/^(Take|Give back) (\w)$/, '$1 "$2"'), target: 'x' } }] };
+    const refs = [`t${i}`, 'e2', `g${i}`, 'e1'];
+    return { toolCalls: [{ name: 'browser_click', arguments: { element: steps[(n - 1) % 4].replace(/ button for "(\w)"/, ' $1').replace(/^(Take|Give back) (\w)$/, '$1 "$2"'), target: refs[(n - 1) % 4] } }] };
   });
   const a = await run(quoted, rotating, { budgets: { maxTurns: 80, maxModelRequests: 200 } });
   assert.equal(a.stop_reason, 'cycle');

@@ -79,6 +79,9 @@ export function measureSession(dir: string, phase2?: Phase2) {
     browser_actions: actions.length,
     refused_actions: actions.filter((a) => a.status === 'refused').length,
     failed_actions: actions.filter((a) => a.status === 'failed').length,
+    /** Executed actions that the browser answered with an error (a bad ref, a disabled element). Same count for every agent version. */
+    tool_errors: actions.filter((a) => a.status === 'executed' && a.is_error).length,
+    guards: summary.guards ?? null,
     tokens: { prompt: summary.tokens?.prompt ?? 0, completion: summary.tokens?.completion ?? 0, per_turn_first: prompts[0] ?? null, per_turn_last: prompts.at(-1) ?? null, per_turn_max: prompts.length ? Math.max(...prompts) : null },
     coverage: memory.coverage(),
     repetition: { cycles: cyclesFound, actions_in_cycles: inCycles, share: actions.length ? inCycles / actions.length : 0 },
@@ -104,10 +107,21 @@ export function toMarkdown(pilots: { pilot: string; sessions: Row[] }[]): string
   const out: string[] = ['# Pilot comparison', ''];
   const cols: [string, (r: Row) => string][] = [
     ['Agent / prompt', (r) => r.agent],
+    ['Model', (r) => r.model],
     ['Build', (r) => r.build],
     ['Stop reason', (r) => r.stop_reason],
     ['Turns', (r) => String(r.turns)],
     ['Browser actions (refused, failed)', (r) => `${r.browser_actions} (${r.refused_actions}, ${r.failed_actions})`],
+    ['Tool errors (executed actions answered with an error)', (r) => String(r.tool_errors)],
+    [
+      'Safeguards: refs fixed / held back, URLs resolved, recovery snapshots, findings refused',
+      (r) => {
+        const g = r.guards as { targets: { normalized: number; blocked: number }; relative_urls_resolved: number; tool_errors: { recovery_snapshots: number }; findings: { rejected: Record<string, number> } } | null;
+        if (!g) return 'n/a (agent before 0.3)';
+        const refused = Object.entries(g.findings.rejected).map(([k, v]) => `${k} ${v}`).join(', ') || 'none';
+        return `${g.targets.normalized} / ${g.targets.blocked}, ${g.relative_urls_resolved}, ${g.tool_errors.recovery_snapshots}, ${refused}`;
+      },
+    ],
     ['Tokens in / out', (r) => `${r.tokens.prompt} / ${r.tokens.completion}`],
     ['Prompt per turn: first → last (max)', (r) => (r.tokens.per_turn_first === null ? 'n/a' : `${r.tokens.per_turn_first} → ${r.tokens.per_turn_last} (${r.tokens.per_turn_max})`)],
     ['Coverage: pages / distinct actions / distinct states', (r) => `${r.coverage.pages} / ${r.coverage.distinct_actions} / ${r.coverage.distinct_states}`],

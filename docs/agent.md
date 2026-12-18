@@ -27,6 +27,17 @@ Version 0.1 sent the whole conversation every turn. In the first sessions with a
 - **Cycles.** An action is reduced to its kind: tool, element (taken from the snapshot when the model sends only a ref) with quoted names and numbers generalized, and page. When the last 3·p actions are the same p-step routine three times (p from 2 to 6) and none of them is a new kind of action or reaches a new page, the model is told which routine it repeats and which links it has not visited. A retest is allowed once if the model says, with a `retest` note, what it checks. After two unheeded warnings the session ends with `cycle`.
 - **Wrap-up reserve.** Before each call the loop estimates its size (calibrated on the provider's counts, with a margin) and never starts a call that would cross the token budget. When any limit is near (turns, tokens, requests, time, or the harness's browser actions), browser tools are withdrawn and the model is asked to record what its evidence supports and finish.
 
+## Safeguards between the model and the harness (version 0.3)
+
+In the second pilot, one session never got past the sign-in form because the model sent element refs as `[ref=e8]`, and repeated the same failing call a dozen times; the other had relative URLs refused, and recorded findings that quoted text their own evidence did not show or repeated a finding already recorded. Version 0.3 adds four safeguards in the loop. None knows anything about a particular application, and none weakens the harness's checks, which still run on whatever is sent.
+
+- **Element refs against the current snapshot.** `e8`, `[ref=e8]` and `ref=e8` are sent as `e8` when the latest snapshot has that ref; `button "Sign in"` is resolved to its ref only when exactly one element of the snapshot has that role and name. A ref that is not in the snapshot, or a role and name that match no element or several, is not executed: the model is told why and how to fix it. Other values, such as a selector, go to the browser as before. Every normalization is logged with the original value.
+- **Repeated tool errors.** The same error (tool and error message, with refs and numbers generalized) a second time gets a notice; a third time, the harness takes one fresh snapshot of the page, logged and counted as an action like any other. Once per kind of error.
+- **Relative URLs.** `/loans`, `loans` or `?page=2` are resolved against the current page, or the application URL, only when the result stays on the application's origin. Protocol-relative URLs, backslashes, control characters and schemes such as `javascript:` or `data:` are sent unchanged, and the harness refuses them as before.
+- **Findings checked against the session.** `record_finding` refuses a finding that cites evidence or actions the session never produced; one whose statement quotes, as observed, text that the cited evidence does not contain (quotes of expected or earlier values, after words such as "instead of" or "from", are not checked); and one that cites mostly the same evidence (Jaccard ≥ 0.5) or the same recorded error event (an HTTP error, console error, page error or failed request) as a finding already recorded. A title close to an earlier finding's is not a reason to refuse: the finding is recorded and the model is told. Refusals are counted by reason in the summary (`guards`), and the model can record the finding again once corrected.
+
+`npm run replay:guards -- <session dir>` shows what these safeguards would have done in a session that ran without them. It reads the session and executes nothing. On the pilot sessions it is a check on the data that motivated the safeguards, not a measure of how a new session would go: a model that is told why a call was refused may act differently afterwards.
+
 ## Budgets and stop reasons
 
 The first limit reached ends the session, and the reason is recorded in `stop_reason`:
@@ -82,6 +93,10 @@ Every session gets a new browser, a new browser context, a new conversation and 
 | Every budget and stop reason | `runAgent` | `agent-loop.test.ts` |
 | Cut tool results are marked and counted | `formatToolResult`, `truncated_tool_results` | `agent-loop.test.ts` |
 | Findings validated against the real schema; the model sets no IDs or verdicts | `record_finding` | `agent-loop.test.ts` |
+| Refs normalized only to the current snapshot; ambiguous or absent targets held back | `normalizeTargets` | `agent-v3.test.ts` |
+| Repeated identical tool errors: a notice, then one recovery snapshot | `ErrorTracker`, `runAgent` | `agent-v3.test.ts` |
+| Relative URLs resolved on the application origin only | `resolveAppUrl` | `agent-v3.test.ts` |
+| Findings: cited IDs exist, quotes appear in the cited evidence, possible duplicates refused, a similar title alone is not | `checkFinding` | `agent-v3.test.ts` |
 | The prompt sent is the versioned prompt | `systemPrompt` | `agent-loop.test.ts` |
 | Pilot builds balanced and in random order | `makeSchedule` | `agent-loop.test.ts` |
 
@@ -132,4 +147,6 @@ Add `--reset-url http://127.0.0.1:4400/api/test/reset` to reset the application'
 - Cycle detection treats the same kind of step on different items as a repetition; testing one rule on several items in a row can be warned about once, and the model can justify it.
 - The model works from accessibility snapshots, not images. Screenshots are captured as evidence for people, but are not sent to the model.
 - One tool result shows at most 24,000 characters of page data. Pages that produce longer snapshots are cut, and the cut is marked.
+- The quote check compares text, not meaning. It cannot tell whether a statement that quotes correctly is right, it skips quotes it reads as expected or earlier values, and it checks nothing when only screenshots are cited.
+- The duplicate check compares cited evidence. Two different problems shown by the same evidence, or by the same error, are refused as one; one problem cited with different evidence is not caught. People still decide duplicates in the review.
 - The prompt and budgets are a first version, not tuned on any model.

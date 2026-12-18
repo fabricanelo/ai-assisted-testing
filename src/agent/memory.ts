@@ -97,7 +97,12 @@ export class SessionMemory {
   private readonly abstractSignatures = new Set<string>();
   private readonly states = new Set<string>();
   private currentPage = '';
+  private currentUrl = '';
   private snapshot = '';
+  /** Every evidence item seen in this session, by ID, with the action that captured it. */
+  readonly evidence = new Map<string, EvidenceRef & { action: string }>();
+  /** The text each action returned (page snapshots included), to check what a finding quotes. */
+  private readonly texts = new Map<string, string>();
   private links: string[] = [];
 
   record(tool: string, args: Record<string, unknown>, result: ToolCallResult, turn: number): ActionRecord {
@@ -117,8 +122,11 @@ export class SessionMemory {
     if (snap) this.snapshot = snap;
     if (pageUrl) {
       this.currentPage = after;
+      this.currentUrl = pageUrl;
       this.pages.set(after, (this.pages.get(after) ?? 0) + 1);
     }
+    this.texts.set(result.action_id, result.text.slice(0, 60_000));
+    for (const e of result.evidence) this.evidence.set(e.id, { id: e.id, type: e.type, summary: e.summary, action: result.action_id });
     const linkMatches = [...result.text.matchAll(/link "[^"]*"[^\n]*\n\s*- \/url: (\S+)/g)].map((m) => m[1]);
     if (linkMatches.length) this.links = [...new Set(linkMatches)];
     const record: ActionRecord = {
@@ -155,6 +163,35 @@ export class SessionMemory {
       }
     }
     return null;
+  }
+
+  /** The latest page snapshot returned to the model (empty before the first one). */
+  latestSnapshot(): string {
+    return this.snapshot;
+  }
+
+  /** The URL of the page the browser is on, as the last result reported it. */
+  pageUrl(): string {
+    return this.currentUrl;
+  }
+
+  hasAction(id: string): boolean {
+    return this.actions.some((a) => a.action_id === id);
+  }
+
+  evidenceType(id: string): string | undefined {
+    return this.evidence.get(id)?.type;
+  }
+
+  /**
+   * Text to check a quote against: what the action that captured the evidence returned (page snapshot included)
+   * and, except for an image, the evidence's own summary. Null for an ID this session never produced.
+   */
+  evidenceText(id: string): string | null {
+    const e = this.evidence.get(id);
+    if (!e) return null;
+    const parts = [this.texts.get(e.action) ?? '', e.type === 'screenshot' ? '' : e.summary].filter(Boolean);
+    return parts.length ? parts.join('\n') : null;
   }
 
   /** Links seen on the current page whose target has not been visited. */

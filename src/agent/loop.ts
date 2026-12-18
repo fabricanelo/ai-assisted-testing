@@ -26,9 +26,10 @@ import { runPaths, writeJson } from '../shared/run-files';
 import { redact } from './providers/openai-compatible';
 import { ModelCallError, type ChatModel, type Message, type ModelTurn, type ToolSpec } from './model';
 import { SessionMemory, describesProblem, type Note } from './memory';
+import { ErrorTracker, checkFinding, errorSignature, normalizeTargets, resolveAppUrl, targetGuidance, type FindingInput, type FindingRejection } from './guards';
 import type { ToolCallResult } from '../harness/session';
 
-export const AGENT_VERSION = '0.2.0';
+export const AGENT_VERSION = '0.3.0';
 /** The text is versioned in agent/prompts/explorer.v4.md; a test keeps the two identical. */
 export const PROMPT_VERSION = 'explorer.v4';
 
@@ -112,6 +113,13 @@ export type AgentSummary = {
   notes: number;
   reminders: number;
   cycles: { detected: number; warnings: number; justified_retests: number; actions_in_cycles: number };
+  /** Agent 0.3 safeguards: what was corrected or held back before reaching the harness, and why. */
+  guards: {
+    targets: { normalized: number; blocked: number };
+    relative_urls_resolved: number;
+    tool_errors: { errors: number; repeated_notices: number; recovery_snapshots: number };
+    findings: { rejected: Partial<Record<FindingRejection, number>>; similar_title_notes: number };
+  };
   coverage: { pages: number; distinct_actions: number; distinct_states: number };
   wrap_up: { entered: boolean; reason?: LimitReason; turns: number };
   tokens: { prompt: number; completion: number; reasoning: number; turns_without_usage: number; estimated_for_budget: number };
@@ -302,6 +310,10 @@ export async function runAgent(cfg: AgentRunConfig): Promise<AgentSummary> {
   let lastReminderTurn = -10;
   const cycles = { detected: 0, warnings: 0, justified_retests: 0, actions_in_cycles: 0 };
   let cycleSince = 0;
+  const errors = new ErrorTracker();
+  /** Harness notices raised while a turn's tool calls run; appended after the last tool reply of that turn. */
+  const deferred: Message[] = [];
+  const guardStats = { targets: { normalized: 0, blocked: 0 }, relative_urls_resolved: 0, findings: { rejected: {} as Partial<Record<FindingRejection, number>>, similar_title_notes: 0 } };
   let retestAllowed = false;
   let wrapUp: { reason: LimitReason; turns: number } | null = null;
   let tokensPerChar = 1 / 3; // conservative until the provider reports a prompt size
@@ -449,6 +461,7 @@ export async function runAgent(cfg: AgentRunConfig): Promise<AgentSummary> {
     idle = 0;
 
     let recordedThisTurn = false;
+    deferred.length = 0;
     for (const call of turn.toolCalls) {
       const reply = (content: string) => record.push({ role: 'tool', tool_call_id: call.id, content });
       if (stop) {
@@ -487,24 +500,58 @@ export async function runAgent(cfg: AgentRunConfig): Promise<AgentSummary> {
           reply(`Finding not recorded: ${formatErrors(validateAgentFinding)}. Fix it and call record_finding again.`);
           continue;
         }
+        const check = checkFinding(finding as FindingInput, memory.findings, { typeOf: (id) => memory.evidenceType(id), hasAction: (id) => memory.hasAction(id), textOf: (id) => memory.evidenceText(id) });
+        const title = String((finding as { title?: unknown }).title ?? '');
+        if (!check.ok) {
+          guardStats.findings.rejected[check.reason] = (guardStats.findings.rejected[check.reason] ?? 0) + 1;
+          log({ turn: turns, guard: 'finding', verdict: 'rejected', reason: check.reason, title: title.slice(0, 140), detail: check.message.slice(0, 400) });
+          reply(`Finding not recorded: ${check.message}`);
+          continue;
+        }
         findings.push(finding);
         recordedThisTurn = true;
         const cited = JSON.stringify((finding as { observed?: unknown }).observed ?? []).match(/EV-[A-Za-z0-9-]+-\d+/g) ?? [];
-        memory.findings.push({ id: finding.finding_id, title: String((finding as { title?: unknown }).title ?? ''), evidence_ids: [...new Set(cited)] });
-        reply(`Recorded as ${finding.finding_id}.`);
+        memory.findings.push({ id: finding.finding_id, title, evidence_ids: [...new Set(cited)] });
+        if (check.similarTitle) {
+          guardStats.findings.similar_title_notes += 1;
+          log({ turn: turns, guard: 'finding', verdict: 'recorded_similar_title', finding_id: finding.finding_id, similar_to: check.similarTitle });
+          reply(`Recorded as ${finding.finding_id}. Its title is close to ${check.similarTitle}; it was recorded because it cites different evidence.`);
+        } else reply(`Recorded as ${finding.finding_id}.`);
         continue;
       }
-      toolCalls += 1;
-      // Every other name goes to the harness, which executes it, or refuses and logs it (unknown tools included).
-      const result = call.name === 'accessibility_scan' ? await cfg.session.runAxe() : await cfg.session.callTool(call.name, call.arguments);
-      memory.record(call.name, call.arguments, result, turns);
-      if (result.text.length > budgets.maxToolResultChars) truncated += 1;
-      reply(formatToolResult(result, budgets.maxToolResultChars));
-      if (result.status === 'refused' && /step budget/.test(result.text)) {
-        stop = 'step_budget';
-        stopDetail = result.text.slice(0, 200);
+      let args = call.arguments;
+      // Element refs: normalized against the current snapshot, or held back with guidance.
+      if (call.name !== 'browser_navigate' && call.name !== 'accessibility_scan') {
+        const t = normalizeTargets(args, memory.latestSnapshot());
+        if (t.problem) {
+          guardStats.targets.blocked += 1;
+          log({ turn: turns, guard: 'target', verdict: 'blocked', tool: call.name, arguments: args, problem: t.problem });
+          reply(targetGuidance(t.problem));
+          await afterError(call.name, `### Error\nguard: ${t.problem.replace(/"[^"]*"/g, '"…"')}`);
+          continue;
+        }
+        if (t.fixes.length) {
+          guardStats.targets.normalized += t.fixes.length;
+          log({ turn: turns, guard: 'target', verdict: 'normalized', tool: call.name, fixes: t.fixes });
+          args = t.args;
+        }
       }
+      // Relative URLs: resolved on the application's origin only; anything else goes to the harness unchanged.
+      if (call.name === 'browser_navigate' && typeof args.url === 'string') {
+        const r = resolveAppUrl(args.url, cfg.appUrl, memory.pageUrl());
+        if (r.resolved) {
+          guardStats.relative_urls_resolved += 1;
+          log({ turn: turns, guard: 'url', verdict: 'resolved', original: args.url, resolved: r.url });
+          args = { ...args, url: r.url };
+        }
+      }
+      // Every other name goes to the harness, which executes it, or refuses and logs it (unknown tools included).
+      const result = await execute(call.name, args);
+      reply(formatToolResult(result, budgets.maxToolResultChars));
+      if (result.is_error || result.status === 'refused') await afterError(call.name, result.text);
     }
+    // Notices go after every tool reply of the turn: a tool reply must follow the call that asked for it.
+    record.push(...deferred);
     if (stop) break;
 
     // Cycle check over the actions executed so far.
@@ -533,6 +580,37 @@ export async function runAgent(cfg: AgentRunConfig): Promise<AgentSummary> {
       }
     }
     maybeRemind(turn.content, recordedThisTurn);
+  }
+
+  /** Sends one action to the harness and keeps the session memory and counters in step. */
+  async function execute(name: string, args: Record<string, unknown>): Promise<ToolCallResult> {
+    toolCalls += 1;
+    const result = name === 'accessibility_scan' ? await cfg.session.runAxe() : await cfg.session.callTool(name, args);
+    memory.record(name, args, result, turns);
+    if (result.text.length > budgets.maxToolResultChars) truncated += 1;
+    if (result.status === 'refused' && /step budget/.test(result.text)) {
+      stop = 'step_budget';
+      stopDetail = result.text.slice(0, 200);
+    }
+    return result;
+  }
+
+  /**
+   * The same error a second time: a notice. A third time: one fresh snapshot, taken by the harness, logged and
+   * counted as an action like any other, so the model works from the page as it is. Once per kind of error.
+   */
+  async function afterError(tool: string, text: string): Promise<void> {
+    const sig = errorSignature(tool, text);
+    const step = errors.add(sig);
+    const turnMessages = deferred;
+    if (step === 'notice') {
+      log({ turn: turns, notice: 'repeated_error', signature: sig });
+      turnMessages.push({ role: 'user', content: 'Harness notice: the same tool error happened twice. Repeating the call will not change it: take a new browser_snapshot, check the ref or URL you send, or try a different action.' });
+    } else if (step === 'recover' && !stop && !wrapUp) {
+      const snap = await execute('browser_snapshot', {});
+      log({ turn: turns, notice: 'recovery_snapshot', signature: sig, action_id: snap.action_id });
+      turnMessages.push({ role: 'user', content: `Harness recovery: the same tool error happened three times, so the harness took a fresh snapshot of the current page. Use refs from it.\n${formatToolResult(snap, budgets.maxToolResultChars)}` });
+    }
   }
 
   /** Reminds the model of an unrecorded problem it described or noted. At most every fourth turn; never in wrap-up. */
@@ -568,6 +646,7 @@ export async function runAgent(cfg: AgentRunConfig): Promise<AgentSummary> {
     notes: memory.notes.length,
     reminders,
     cycles,
+    guards: { ...guardStats, tool_errors: errors.stats },
     coverage: memory.coverage(),
     wrap_up: { entered: wrapUp !== null, ...(wrapUp ? { reason: wrapUp.reason } : {}), turns: wrapUp?.turns ?? 0 },
     tokens,
