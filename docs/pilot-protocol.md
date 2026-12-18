@@ -2,7 +2,7 @@
 
 Written and committed **before any session with a real model**, so the rules cannot be adapted to the results. Any later change is a new version of this file, with the reason, and results are always reported against the version that was in force when the sessions ran.
 
-Version 1 · 2026-12-17
+Version 1.1 · 2026-12-18 (version 1 · 2026-12-17; the amendment is at the end)
 
 ## Purpose and limits
 
@@ -59,3 +59,12 @@ Gate measures (integrity) and review measures (validity) are always reported apa
 ## What is published
 
 Measures and the method, labeled as a feasibility pilot on a private lab that third parties cannot reproduce. Not published: the lab's code, its reference list, its screenshots or the raw runs.
+
+## Amendment 1.1 (2026-12-18): how the review is run
+
+Made after the second pilot's sessions had run and before any verdict was recorded. It changes how the review is carried out, not the measures or their definitions.
+
+- **Reproduction moves to phase 2.** Reproducing a finding in the application means starting one of the two builds, which reveals the build of the session under review. Phase 1 is therefore judged on the original recorded evidence only (screenshots, accessibility snapshots, the action log); reproduction in the application, and the matching to the reference list, happen in phase 2, after the schedule is opened.
+- **Phase 1 is blind to the build and to the reference list, not necessarily to everything else.** Every exposure of the reviewer before phase 1 (for example the gate result printed by the pilot command, or any preliminary evaluation of the findings by a person or a model) is recorded as a deviation, and results are not presented as from a fully blind review when there is one.
+- **Who reviews.** The reviewer declares whether they knew the reference list. Whoever built the practice lab does not record phase 1 verdicts.
+- **Planned for later evaluations:** a helper that starts a session's build without showing it, so reproduction can happen in phase 1, and an independent reviewer who has seen no earlier evaluation.
