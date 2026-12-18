@@ -79,6 +79,41 @@ export type ToolCallResult = {
  * One exploration run: a browser, the Playwright MCP server driving it,
  * an MCP client the agent talks through, the evidence collector and the action log.
  */
+  /**
+   * Every request of the browser, whatever started it (a navigation, an image, a script, a form, a redirect),
+   * may only go to the application's origin and the extra allowed origins. Anything else is aborted before it
+   * leaves the machine, and shows up as a failed request in the evidence.
+   *
+   * Redirects need their own check: the browser follows them without passing the new request through
+   * the route handler. So navigations are fetched by the harness without following redirects, and a
+   * redirect to another origin is answered with a block page instead of being followed.
+   */
+export async function installNetworkIsolation(context: BrowserContext, origins: string[]): Promise<void> {
+    const allowed = (url: string) => {
+      try {
+        return origins.includes(new URL(url).origin);
+      } catch {
+        return false;
+      }
+    };
+    await context.route('**/*', async (route) => {
+      const request = route.request();
+      if (!allowed(request.url())) return route.abort('blockedbyclient');
+      if (!request.isNavigationRequest()) return route.continue();
+      const response = await route.fetch({ maxRedirects: 0 }).catch(() => null);
+      if (!response) return route.abort('failed');
+      const location = response.headers()['location'];
+      if (response.status() >= 300 && response.status() < 400 && location && !allowed(new URL(location, request.url()).href)) {
+        return route.fulfill({
+          status: 403,
+          contentType: 'text/plain; charset=utf-8',
+          body: `Blocked by the test harness: this page redirects to ${new URL(location, request.url()).origin}, outside the application under test.`,
+        });
+      }
+      return route.fulfill({ response });
+    });
+  }
+
 export class McpSession {
   private browser!: Browser;
   private context!: BrowserContext;
@@ -102,14 +137,14 @@ export class McpSession {
     this.collector = new EvidenceCollector(this.options.runId, this.options.runDir, this.context);
 
     const origins = [new URL(this.options.appUrl).origin, ...this.options.allowedOrigins.map((o) => new URL(o).origin)];
-    await this.isolateNetwork(origins);
+    await installNetworkIsolation(this.context, origins);
     const server = await createConnection(
       {
         outputDir: join(this.options.runDir, 'mcp-output'),
         snapshot: { mode: 'full' },
         codegen: 'none',
         imageResponses: 'omit',
-        // Network isolation is enforced by the harness itself (isolateNetwork), redirects included.
+        // Network isolation is enforced by the harness itself (installNetworkIsolation), redirects included.
       },
       // Hand our own context to the MCP server: agent and collector share one browser context.
       async () => this.context,
@@ -120,40 +155,6 @@ export class McpSession {
     await this.client.connect(clientTransport);
   }
 
-  /**
-   * Every request of the browser, whatever started it (a navigation, an image, a script, a form, a redirect),
-   * may only go to the application's origin and the extra allowed origins. Anything else is aborted before it
-   * leaves the machine, and shows up as a failed request in the evidence.
-   *
-   * Redirects need their own check: the browser follows them without passing the new request through
-   * the route handler. So navigations are fetched by the harness without following redirects, and a
-   * redirect to another origin is answered with a block page instead of being followed.
-   */
-  private async isolateNetwork(origins: string[]): Promise<void> {
-    const allowed = (url: string) => {
-      try {
-        return origins.includes(new URL(url).origin);
-      } catch {
-        return false;
-      }
-    };
-    await this.context.route('**/*', async (route) => {
-      const request = route.request();
-      if (!allowed(request.url())) return route.abort('blockedbyclient');
-      if (!request.isNavigationRequest()) return route.continue();
-      const response = await route.fetch({ maxRedirects: 0 }).catch(() => null);
-      if (!response) return route.abort('failed');
-      const location = response.headers()['location'];
-      if (response.status() >= 300 && response.status() < 400 && location && !allowed(new URL(location, request.url()).href)) {
-        return route.fulfill({
-          status: 403,
-          contentType: 'text/plain; charset=utf-8',
-          body: `Blocked by the test harness: this page redirects to ${new URL(location, request.url()).origin}, outside the application under test.`,
-        });
-      }
-      return route.fulfill({ response });
-    });
-  }
 
   /** Tools offered to the agent: the MCP server's own definitions, filtered by the allowlist. */
   async listTools() {

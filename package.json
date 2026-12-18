@@ -15,7 +15,8 @@
     "probe:models": "tsx scripts/probe-models.ts",
     "probe:agentic": "tsx scripts/probe-agentic.ts",
     "agent": "tsx scripts/run-agent.ts",
-    "pilot": "tsx scripts/pilot.ts"
+    "pilot": "tsx scripts/pilot.ts",
+    "diagnose:network": "tsx scripts/diagnose-network.ts"
   },
   "author": "Fabricio Canelo",
   "license": "MIT",

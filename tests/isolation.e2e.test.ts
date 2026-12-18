@@ -62,3 +62,10 @@ test('no request reaches another origin: subresources, scripts, links, forms and
   const evidence = JSON.parse(readFileSync(join(runDir, 'evidence-index.json'), 'utf8'));
   assert.ok(evidence.items?.some?.((e: { type: string }) => e.type === 'request_failed') ?? JSON.stringify(evidence).includes('request_failed'), 'blocked requests are visible as evidence');
 });
+
+test('same-origin requests that succeed are not reported as failed (GET, POST, PUT, DELETE with 204 and 200)', { timeout: 60_000 }, async () => {
+  const { diagnose } = await import('../scripts/diagnose-network');
+  const r = await diagnose('harness');
+  assert.ok(r.received.every((x) => !x.includes('error')), r.received.join(' | '));
+  assert.deepEqual(r.reported_failed, []);
+});
