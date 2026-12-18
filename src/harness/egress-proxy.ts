@@ -4,9 +4,8 @@
  * The browser is launched with this proxy, and Playwright routes loopback traffic through it as well. The proxy
  * forwards requests to the allowed origins untouched and answers every other request itself with a 403: nothing
  * reaches another origin, whatever started the request (a navigation, a redirect, an image, a script, a form, a
- * new tab, an iframe). Same-origin traffic is not intercepted inside the browser, so successful requests are
- * never reported as failed (intercepting them with routes made DELETE requests answered with 204 show up as
- * net::ERR_ABORTED on some machines).
+ * new tab, an iframe). Unlike interception with route handlers, it also sees the second request of a redirect,
+ * and leaves same-origin traffic inside the browser untouched.
  */
 import http from 'node:http';
 import net from 'node:net';
@@ -49,10 +48,9 @@ export async function startEgressProxy(origins: string[]): Promise<EgressProxy> 
         up.pipe(res);
       },
     );
-    upstream.on('error', () => {
-      if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
-      res.end('The application did not answer.');
-    });
+    // A connection the application drops reaches the browser as a dropped connection, not as an answer
+    // invented by the proxy: the proxy must not change what the application does.
+    upstream.on('error', () => req.socket.destroy());
     req.pipe(upstream);
   });
 

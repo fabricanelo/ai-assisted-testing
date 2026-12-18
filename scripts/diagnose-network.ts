@@ -10,8 +10,10 @@
  *   previous   the isolation used up to the first pilot: every request intercepted by a route handler
  *   harness    the current isolation, as agent sessions use it: egress proxy plus blocking other origins by URL
  *
- * For each setup it prints what the page received and which requests the browser reported as failed. A request
- * the page received correctly but the browser reported as failed is a false "request_failed" in the evidence.
+ * For each setup it prints what the page received and which requests the browser reported as failed, with the
+ * HTTP status that had already arrived. A request the page received correctly but the browser reported as failed
+ * is a false failure; the harness's evidence collector ignores the known case (an answer without a body: 204,
+ * 205, 304) and records every other failure.
  * Nothing leaves the machine; no key, model or practice application is involved.
  */
 import http from 'node:http';
@@ -56,7 +58,9 @@ export async function diagnose(mode: Mode) {
     });
   }
   const failed: string[] = [];
-  context.on('requestfailed', (r) => failed.push(`${r.method()} ${new URL(r.url()).pathname} (${r.failure()?.errorText})`));
+  const answered = new WeakMap<object, number>();
+  context.on('response', (res) => answered.set(res.request(), res.status()));
+  context.on('requestfailed', (r) => failed.push(`${r.method()} ${new URL(r.url()).pathname} (${r.failure()?.errorText}${answered.has(r) ? `, answered ${answered.get(r)}` : ''})`));
   try {
     const page = await context.newPage();
     await page.goto(`${origin}/`);

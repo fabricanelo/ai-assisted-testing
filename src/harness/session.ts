@@ -86,8 +86,8 @@ export type ToolCallResult = {
  * new tabs and iframes included. On top of that, requests whose URL is on another origin are aborted inside
  * the browser before they reach the proxy, and show up as failed requests in the evidence.
  *
- * Same-origin requests are never intercepted: intercepting all requests with a route handler made successful
- * DELETE requests answered with 204 appear as net::ERR_ABORTED on some machines (first pilot, Windows, and CI).
+ * Same-origin requests are never intercepted inside the browser, and redirects are checked where they happen,
+ * at the proxy, instead of by re-fetching navigations from a route handler.
  */
 export async function installNetworkIsolation(context: BrowserContext, origins: string[]): Promise<void> {
   const allowed = new Set(origins.map((o) => new URL(o).origin));

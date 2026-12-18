@@ -16,6 +16,8 @@ type PendingEvent = { type: EvidenceType; page_url: string; summary: string; det
 export class EvidenceCollector {
   private readonly items: EvidenceItem[] = [];
   private pending: PendingEvent[] = [];
+  /** HTTP status of every response received, by request: a "failed" request may already have its answer. */
+  private readonly answered = new WeakMap<Request, number>();
   private seq = 0;
   private readonly paths;
 
@@ -110,6 +112,7 @@ export class EvidenceCollector {
   }
 
   private onResponse(res: Response): void {
+    this.answered.set(res.request(), res.status());
     if (res.status() < 400) return;
     const req = res.request();
     this.pending.push({
@@ -120,12 +123,23 @@ export class EvidenceCollector {
     });
   }
 
+  /**
+   * Chromium reports a request answered with a status that has no body (204, 205, 304) as a failed load
+   * (net::ERR_ABORTED), although the page received the answer. Seen on Windows and on Linux CI runners: the
+   * first pilot logged every successful DELETE as failed, and the model took it as a failed return. Such a
+   * request completed, so it is not evidence of a failure. Any other failure is recorded, and when an answer
+   * had arrived before the load was aborted, its status is part of the record.
+   */
   private onRequestFailed(req: Request): void {
+    const error = req.failure()?.errorText ?? 'unknown';
+    const status = this.answered.get(req);
+    if (status !== undefined && [204, 205, 304].includes(status) && error.includes('ERR_ABORTED')) return;
+    const after = status !== undefined ? `, after an HTTP ${status} answer` : '';
     this.pending.push({
       type: 'request_failed',
       page_url: req.frame()?.page()?.url() ?? '',
-      summary: `Request failed: ${req.method()} ${req.url()} (${req.failure()?.errorText ?? 'unknown'})`.slice(0, 300),
-      detail: { method: req.method(), url: req.url(), error: req.failure()?.errorText },
+      summary: `Request failed: ${req.method()} ${req.url()} (${error}${after})`.slice(0, 300),
+      detail: { method: req.method(), url: req.url(), error, ...(status !== undefined ? { status_received: status } : {}) },
     });
   }
 
