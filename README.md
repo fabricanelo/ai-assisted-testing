@@ -2,7 +2,7 @@
 
 Using AI to test software, and testing the AI that does it.
 
-> **Status: proof of concept.** The harness, deterministic evidence capture, evidence gate and blind human-review tooling are implemented and tested, and the whole pipeline runs end to end on a demo application included here. The autonomous agent loop is implemented and tested **offline, with a scripted model**; it has **not yet been run with a real language model**. The evaluation experiment has not run. There are no reliability results.
+> **Status: proof of concept.** The harness, deterministic evidence capture, evidence gate and blind human-review tooling are implemented and tested, and the whole pipeline runs end to end on a demo application included here. The autonomous agent loop (version 0.2) is implemented and tested **offline, with scripted models**; there are **no published results** of it with a real language model. The evaluation experiment has not run. There are no reliability results.
 
 ## The idea
 
@@ -109,7 +109,7 @@ Measured results, kept apart from goals: [docs/results.md](docs/results.md). In 
 
 ## Limitations
 
-- **The autonomous loop has not run with a real model yet.** It is tested with a scripted model only. The model probes check what free endpoints can do (tool calling, structured output, images, context); they say nothing about defect detection.
+- **No results of the autonomous loop with a real model are published.** First feasibility sessions with a free model are under review against a private lab; until then the loop is shown working with scripted models only. The model probes check what free endpoints can do (tool calling, structured output, images, context); they say nothing about defect detection.
 - **No reliability numbers.** Precision, recall, hallucination rate and consistency need the [evaluation experiment](docs/evaluation-methodology.md), which has not run.
 - **The gate checks that evidence is real, not that it supports the conclusion.** A misread screenshot passes the gate by design; the human review is there for that.
 - **The hashes are integrity checks against the manifest, not signatures.** See the trust model above.

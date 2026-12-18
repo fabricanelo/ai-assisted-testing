@@ -63,17 +63,19 @@ test('no request reaches another origin: subresources, scripts, links, forms and
   assert.ok(evidence.items?.some?.((e: { type: string }) => e.type === 'request_failed') ?? JSON.stringify(evidence).includes('request_failed'), 'blocked requests are visible as evidence');
 });
 
-test('requests answered without a body (204) are not recorded as failed evidence; real failures still are', { timeout: 120_000 }, async () => {
+test('requests answered without a body (204, 205, 304) are not recorded as failed evidence; real failures still are', { timeout: 120_000 }, async () => {
   const app = await listen((req, res) => {
     if (req.method === 'DELETE' && req.url === '/api/items/1') return res.writeHead(204, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end();
     if (req.method === 'DELETE' && req.url === '/api/items/2') return res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    if (req.method === 'PUT' && req.url === '/api/form/reset') return res.writeHead(205).end();
+    if (req.url === '/api/cached') return res.writeHead(304, { etag: '"v1"' }).end();
     if (req.url === '/api/broken') return req.socket.destroy();
     res.setHeader('content-type', 'text/html');
     res.end(`<h1>Items</h1><p id="out">working</p><script>
       (async () => {
         const r = [];
-        for (const [m, p] of [['DELETE', '/api/items/1'], ['DELETE', '/api/items/2'], ['GET', '/api/broken']]) {
-          try { r.push((await fetch(p, { method: m })).status); } catch { r.push('error'); }
+        for (const [m, p, h] of [['DELETE', '/api/items/1'], ['DELETE', '/api/items/2'], ['PUT', '/api/form/reset'], ['GET', '/api/cached', { 'if-none-match': '"v1"' }], ['GET', '/api/broken']]) {
+          try { r.push((await fetch(p, { method: m, headers: h || {} })).status); } catch { r.push('error'); }
         }
         document.getElementById('out').textContent = 'done ' + r.join(',');
       })();</script>`);
@@ -85,12 +87,12 @@ test('requests answered without a body (204) are not recorded as failed evidence
     await session.callTool('browser_navigate', { url: `${app.url}/` });
     await session.callTool('browser_wait_for', { text: 'done' });
     const page = await session.callTool('browser_snapshot', {});
-    assert.match(page.text, /done 204,200,error/, page.text.slice(0, 1500));
+    assert.match(page.text, /done 204,200,205,304,error/, page.text.slice(0, 1500));
   } finally {
     await session.finish({});
     app.close();
   }
   const failed = (JSON.parse(readFileSync(join(runDir, 'evidence-index.json'), 'utf8')) as { type: string; summary: string }[]).filter((e) => e.type === 'request_failed');
-  assert.ok(!failed.some((e) => e.summary.includes('/api/items/')), failed.map((e) => e.summary).join(' | '));
+  assert.ok(!failed.some((e) => /\/api\/(items|form|cached)/.test(e.summary)), failed.map((e) => e.summary).join(' | '));
   assert.ok(failed.some((e) => e.summary.includes('/api/broken')), 'a request that really failed is still evidence');
 });

@@ -19,17 +19,33 @@ import { startDemoApp } from './server';
 
 type Evidence = { id: string; type: string; summary: string; action: string };
 
-/** Everything the conversation says about actions and evidence, as a model would read it. */
+/**
+ * Everything the model is shown about actions and evidence: the session memory kept by the harness, and the
+ * headers of the recent tool results. The policy reads it the way a model would.
+ */
 export function readConversation(messages: Message[]) {
   const tools = messages.filter((m): m is Extract<Message, { role: 'tool' }> => m.role === 'tool');
+  const memoryText = (messages.find((m) => m.role === 'user' && typeof m.content === 'string' && m.content.startsWith('SESSION MEMORY')) as { content: string } | undefined)?.content ?? '';
+  const actions: string[] = [];
   const evidence: Evidence[] = [];
+  const add = (e: Evidence) => {
+    const known = evidence.find((x) => x.id === e.id);
+    if (!known) evidence.push(e);
+    else if (!known.summary && e.summary) known.summary = e.summary;
+  };
+  for (const m of memoryText.matchAll(/^- (ACT-\d+) \S+ "[^"]*" on [^\n]*?; evidence (.*)$/gm)) {
+    actions.push(m[1]);
+    for (const e of m[2].matchAll(/(EV-[A-Za-z0-9-]+-\d+) ([a-z_]+)/g)) add({ id: e[1], type: e[2], summary: '', action: m[1] });
+  }
+  for (const m of memoryText.matchAll(/^- (EV-[A-Za-z0-9-]+-\d+) \(([a-z_]+)\) (.*) \[(ACT-\d+)\]$/gm)) add({ id: m[1], type: m[2], summary: m[3], action: m[4] });
   for (const t of tools) {
     const action = t.content.match(/^action_id: (ACT-\d+)/m)?.[1];
     if (!action) continue;
-    for (const m of t.content.matchAll(/^- (EV-[A-Za-z0-9-]+-\d+) \(([a-z_]+)\): (.*)$/gm)) evidence.push({ id: m[1], type: m[2], summary: m[3], action });
+    if (!actions.includes(action)) actions.push(action);
+    for (const m of t.content.matchAll(/^- (EV-[A-Za-z0-9-]+-\d+) \(([a-z_]+)\): (.*)$/gm)) add({ id: m[1], type: m[2], summary: m[3], action });
   }
   const appUrl = (messages[0] as { content: string }).content.match(/^Application under test: (\S+)/m)?.[1] ?? '';
-  return { tools, evidence, appUrl, last: tools.at(-1)?.content ?? '' };
+  return { tools, actions, evidence, appUrl, last: tools.at(-1)?.content ?? '' };
 }
 
 export function refIn(text: string, role: string, name: string): string | undefined {
@@ -39,7 +55,7 @@ export function refIn(text: string, role: string, name: string): string | undefi
 /** The scripted policy for the demo application's subscribe form. */
 export function demoPolicy(request: CompletionRequest, call: number) {
   const c = readConversation(request.messages);
-  const actionOf = (n: number) => c.tools[n]?.content.match(/^action_id: (ACT-\d+)/m)?.[1] ?? 'ACT-000';
+  const actionOf = (n: number) => c.actions[n] ?? 'ACT-000';
   const interpretation = (severity: string, category: string, expected: string, actual: string) => ({
     expected_behavior: expected,
     actual_behavior: actual,
@@ -53,7 +69,8 @@ export function demoPolicy(request: CompletionRequest, call: number) {
     case 1:
       return { toolCalls: [{ name: 'browser_type', arguments: { element: 'Email', target: refIn(c.last, 'textbox', 'Email') ?? '', text: 'reader@example.com' } }] };
     case 2:
-      return { toolCalls: [{ name: 'browser_click', arguments: { element: 'Subscribe', target: refIn(c.tools[0].content, 'button', 'Subscribe') ?? '' } }] };
+      // The most recent page data that shows the button (older results are reduced to their headers).
+      return { toolCalls: [{ name: 'browser_click', arguments: { element: 'Subscribe', target: [...c.tools].reverse().map((t) => refIn(t.content, 'button', 'Subscribe')).find(Boolean) ?? '' } }] };
     case 3:
       return { toolCalls: [{ name: 'browser_wait_for', arguments: { time: 1 } }] };
     case 4:
@@ -121,7 +138,7 @@ export async function runAgentDemo(runsDir = resolve(__dirname, '..', 'demo-runs
   let summary: AgentSummary;
   try {
     await session.start();
-    summary = await runAgent({ runId, charterId: 'DEMO-01', charter: DEMO_CHARTER, appUrl: app.url, runDir, model, session, budgets: { maxTurns: 12 } });
+    summary = await runAgent({ runId, charterId: 'DEMO-01', charter: DEMO_CHARTER, appUrl: app.url, runDir, model, session, stepBudget: 10, budgets: { maxTurns: 12 } });
   } finally {
     await session.finish({ agent: `autonomous loop ${AGENT_VERSION}`, model: model.id, prompt_version: PROMPT_VERSION, temperature: 0.2, demo: true, app: 'demo/app (this repository)' });
     await app.close();

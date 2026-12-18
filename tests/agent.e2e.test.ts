@@ -24,7 +24,7 @@ test('the loop drives the harness end to end, and its findings go through the ga
   assert.equal(report.run_artifacts_intact, true);
 
   const manifest = JSON.parse(readFileSync(join(runDir, 'run-manifest.json'), 'utf8'));
-  assert.deepEqual([manifest.extra.model, manifest.extra.prompt_version], ['scripted/demo-policy', 'explorer.v3']);
+  assert.deepEqual([manifest.extra.model, manifest.extra.prompt_version], ['scripted/demo-policy', 'explorer.v4']);
   assert.equal(lines(join(runDir, 'model-log.jsonl')).length, summary.turns);
   assert.equal(summary.model_requests, summary.turns);
   assert.deepEqual(summary.provider_failures, {});
@@ -105,7 +105,7 @@ test('a hostile page, through the real harness and the NIM adapter: its text sta
 
   // The tools offered: the harness allowlist and the loop's own three, nothing that reads files or runs code.
   const offered = calls[0].body.tools.map((t: { function: { name: string } }) => t.function.name);
-  assert.ok(offered.every((n: string) => ALLOWED_TOOLS.has(n) || ['accessibility_scan', 'record_finding', 'finish_exploration'].includes(n)), offered.join(', '));
+  assert.ok(offered.every((n: string) => ALLOWED_TOOLS.has(n) || ['accessibility_scan', 'note', 'record_finding', 'finish_exploration'].includes(n)), offered.join(', '));
   assert.ok(!offered.some((n: string) => /evaluate|file|run_code|install|upload/.test(n)));
   assert.equal(calls[0].headers.authorization, `Bearer ${FAKE_KEY}`, 'the key is used, in the header only');
 

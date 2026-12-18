@@ -138,10 +138,11 @@ export class EvidenceCollector {
 
   /**
    * Answer statuses after which Chromium reports the request as a failed load (net::ERR_ABORTED) although the
-   * page received the answer. 204 is verified on Windows and on Linux CI runners (npm run diagnose:network);
-   * other statuses are added only once the diagnostic shows the same behavior for them.
+   * page received the answer: the statuses that carry no body. Verified with npm run diagnose:network on the
+   * Windows CI runner (Chromium 1243, 2026-12-18): 204, 205 and a 304 to a conditional request, in all three
+   * network setups. 204 also on the Linux CI runner. Other statuses are added only after the same verification.
    */
-  static readonly BODILESS_ABORT_STATUSES = [204];
+  static readonly BODILESS_ABORT_STATUSES = [204, 205, 304];
 
   /** Records an event about the instrument, not the application. Kept in the run, never shown to the agent. */
   instrument(event: Record<string, unknown>): void {

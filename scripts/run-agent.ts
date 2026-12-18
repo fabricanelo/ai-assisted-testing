@@ -84,6 +84,7 @@ export async function runSession(plan: SessionPlan): Promise<{ runDir: string; s
       runDir,
       model: plan.model,
       session,
+      stepBudget: plan.stepBudget,
       temperature: plan.temperature,
       maxOutputTokens: plan.maxOutputTokens,
       budgets: plan.budgets,

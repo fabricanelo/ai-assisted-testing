@@ -2,7 +2,7 @@
 
 [src/agent/loop.ts](../src/agent/loop.ts) lets a language model drive an exploration session on its own: it calls browser tools through the harness, reads what comes back, and records findings. Everything after the session is unchanged: the evidence gate and the blind human review judge the findings exactly as they judge a scripted or manual run.
 
-> **Status:** implemented and tested offline with a scripted model, in CI on every push. **It has not yet been run with a real model**, and there are no results about how well any model explores or reports. The model probes described in [providers.md](providers.md) check what an endpoint can do; they are not evidence of defect detection.
+> **Status:** version 0.2, implemented and tested offline with scripted models, in CI on Linux and Windows on every push. There are **no results** about how well any model explores or reports; first sessions with a real model are part of a feasibility pilot whose results are not published here. The model probes described in [providers.md](providers.md) check what an endpoint can do; they are not evidence of defect detection.
 
 ## What the model can do
 
@@ -17,6 +17,16 @@ Any other tool name the model invents is passed to the harness, which refuses it
 
 The loop checks only the **format** of a finding. Whether its evidence exists, is unchanged and belongs to steps that really ran is the gate's job, after the session. The loop does not filter findings with invented IDs, so the gate can count them: unsupported findings are one of the things the evaluation measures.
 
+## What the model sees each turn (version 0.2)
+
+Version 0.1 sent the whole conversation every turn. In the first sessions with a real model, the prompt grew from about 3,000 to 14,000 tokens per turn, the model repeated the same few steps for most of a session, and it described problems in its replies without ever calling `record_finding`. Version 0.2 changes what the loop sends and how it reacts:
+
+- **Session memory.** Each turn the model gets the system prompt ([explorer.v4](../agent/prompts/explorer.v4.md)), a memory kept by the harness from tool results, and only its last four turns (with page data in full for the two most recent results). The memory lists the limits left, coverage (pages, distinct actions, distinct page states, links not visited), the findings recorded, the model's notes, the evidence of interest so far (errors, failed requests, accessibility results, with their action) and the last 30 actions with their evidence IDs. An evidence ID from an early action stays citable without its page data being sent again.
+- **Notes.** A `note` tool keeps an observation (with its evidence IDs), a hypothesis to check, or the purpose of a retest. Notes are shown back in the memory; observations with evidence that no finding cites are marked.
+- **Reminder.** When the model describes a problem in its reply, or keeps an observation with evidence, without recording it, the loop reminds it, at most once every four turns: record it if the evidence supports it, otherwise keep it as a note. Recording is never required, and the loop never records anything itself.
+- **Cycles.** An action is reduced to its kind: tool, element (taken from the snapshot when the model sends only a ref) with quoted names and numbers generalized, and page. When the last 3·p actions are the same p-step routine three times (p from 2 to 6) and none of them is a new kind of action or reaches a new page, the model is told which routine it repeats and which links it has not visited. A retest is allowed once if the model says, with a `retest` note, what it checks. After two unheeded warnings the session ends with `cycle`.
+- **Wrap-up reserve.** Before each call the loop estimates its size (calibrated on the provider's counts, with a margin) and never starts a call that would cross the token budget. When any limit is near (turns, tokens, requests, time, or the harness's browser actions), browser tools are withdrawn and the model is asked to record what its evidence supports and finish.
+
 ## Budgets and stop reasons
 
 The first limit reached ends the session, and the reason is recorded in `stop_reason`:
@@ -24,15 +34,14 @@ The first limit reached ends the session, and the reason is recorded in `stop_re
 | Stop reason | Meaning |
 |---|---|
 | `finished` | the model called `finish_exploration` |
-| `turn_budget`, `token_budget`, `time_budget` | model turns, total tokens (prompt plus completion) or wall-clock time ran out |
+| `turn_budget`, `token_budget`, `time_budget` | model turns, total tokens (prompt plus completion) or wall-clock time ran out; the token budget is checked before each call, so it is not exceeded |
 | `request_budget` | requests to the provider ran out; **retries and failed requests count** |
-| `step_budget` | the harness refused an action because its step budget ran out |
+| `step_budget` | the harness's browser actions ran out |
+| `cycle` | the model kept repeating the same routine after two warnings |
 | `model_error` | the provider failed after one retry (with its kind: `unavailable`, `timeout`, `rate_limited`…). A provider failure, not a decision of the agent |
 | `no_progress` | three turns in a row without a tool call |
 
-Provider failures are also counted by kind in `provider_failures`, including those a retry recovered from, so they are never mixed with the agent's behavior. The output files are written in every case.
-
-When the provider does not report token usage, the token budget still holds: the loop uses an estimate, kept apart from the reported counts (`estimated_for_budget`).
+When a session ends after its wrap-up turns without `finish_exploration`, the stop reason is the limit that started the wrap-up. Provider failures are counted by kind in `provider_failures`, including those a retry recovered from. The output files are written in every case. When the provider does not report token usage, the token budget still holds with an estimate, kept apart from the reported counts (`estimated_for_budget`).
 
 ## Network isolation
 
@@ -66,6 +75,10 @@ Every session gets a new browser, a new browser context, a new conversation and 
 | The key reaches no run file and no log | client `redact`, model log | `agent.e2e.test.ts`, `agent-loop.test.ts`, `providers.test.ts` |
 | The charter cannot carry the defect list | `assertBlindCharter` | `agent-loop.test.ts` |
 | Retries and failed requests count against the budgets | `maxModelRequests`, `provider_failures` | `agent-loop.test.ts` |
+| The token budget is never exceeded; a wrap-up reserve to record and finish | `runAgent` | `agent-loop.test.ts`, `agent-v2.test.ts` |
+| Reminder without forcing; cycle detection with justified retests; bounded prompt; notes | `memory.ts`, `runAgent` | `agent-v2.test.ts` (patterns of the first sessions, on a generic stand-in application) |
+| Answers without a body (204, 205, 304) kept as instrument events, not shown to the agent | `EvidenceCollector`, `instrument-events.jsonl` | `isolation.e2e.test.ts`, `isolation-advanced.e2e.test.ts` (Linux and Windows) |
+| Iframes, new tabs, popups, WebSockets, beacons, service workers, loopback aliases, other local ports, WebRTC | egress proxy, URL blocking, WebRTC policy | `isolation-advanced.e2e.test.ts` (Linux and Windows) |
 | Every budget and stop reason | `runAgent` | `agent-loop.test.ts` |
 | Cut tool results are marked and counted | `formatToolResult`, `truncated_tool_results` | `agent-loop.test.ts` |
 | Findings validated against the real schema; the model sets no IDs or verdicts | `record_finding` | `agent-loop.test.ts` |
@@ -79,7 +92,9 @@ npm run pilot -- --lab-dir ../qa-practice-lab --charter-file <charter.md> --char
 npm run pilot -- ... --dry-run    # scripted model, no key: checks the orchestration only
 ```
 
-Six sessions by default: three on the lab's regular build and three on its build with known defects, in a random order, with the same model, charter, tools, configuration and budgets (50 actions, 60 turns, 120 provider requests, 400,000 tokens, 15 minutes). The agent gets the same URL and charter in every session and is never told the build. Which session ran which build is written only to `schedule.sealed.json`, outside the session folders, to be opened after the blind human review. The agent's original output (`agent-output.json`) is kept as written; the gate only reads it. This is a feasibility pilot, not the evaluation experiment. Its scoring rules were fixed before any real session: [pilot-protocol.md](pilot-protocol.md).
+Six sessions by default (`--sessions-per-build`): three on the lab's regular build and three on its build with known defects, in a random order, with the same model, charter, tools, configuration and budgets (50 actions, 60 turns, 120 provider requests, 400,000 tokens, 15 minutes). The agent gets the same URL and charter in every session and is never told the build. Which session ran which build is written only to `schedule.sealed.json`, outside the session folders, to be opened after the blind human review. The agent's original output (`agent-output.json`) is kept as written; the gate only reads it. This is a feasibility pilot, not the evaluation experiment. Its scoring rules were fixed before any real session: [pilot-protocol.md](pilot-protocol.md).
+
+`npm run compare:pilots -- runs-local/pilot-01 runs-local/pilot-02` compares pilots session by session with the protocol's measures: tokens and prompt size per turn, coverage, actions in repeated routines (recomputed from the harness records, alike for every agent version), findings, gate results, the human review, precision, recall and F1. Measures that are undefined (no findings) or pending (review incomplete, schedule still sealed) are reported as such, never estimated.
 
 ## What a run leaves behind
 
@@ -90,7 +105,8 @@ On top of the harness's files (action log, evidence, sealed manifest):
 | `agent-prompt.json` | Prompt version, the exact system prompt and the tool definitions sent to the model |
 | `model-log.jsonl` | One line per model call: latency, finish reason, reported token counts, whether a reasoning trace was returned, the tool calls and the first 1,000 characters of text. Redacted for anything shaped like a key |
 | `agent-output.json` | The findings, in the schema the gate expects |
-| `agent-summary.json` | Stop reason, turns, provider requests and failures, browser actions, cut results, findings, tokens, time, budgets |
+| `agent-summary.json` | Stop reason, turns, provider requests and failures, browser actions, cut results, findings, notes, reminders, cycles, coverage, wrap-up, tokens (and prompt size per turn), time, budgets |
+| `instrument-events.jsonl` | Events about the instrument, not the application: failed-load reports after an answer without a body (with the original error) and requests blocked by the egress proxy. Sealed in the manifest; never shown to the agent |
 
 The run manifest records the agent version, the model and the prompt version under `extra`.
 
@@ -112,6 +128,8 @@ Add `--reset-url http://127.0.0.1:4400/api/test/reset` to reset the application'
 
 ## Limits
 
+- The reminder recognizes a described problem by its wording (English words such as "bug", "incorrect", "should be"); it can miss a description, and it can fire on a sentence that is not about a problem. It only asks.
+- Cycle detection treats the same kind of step on different items as a repetition; testing one rule on several items in a row can be warned about once, and the model can justify it.
 - The model works from accessibility snapshots, not images. Screenshots are captured as evidence for people, but are not sent to the model.
 - One tool result shows at most 24,000 characters of page data. Pages that produce longer snapshots are cut, and the cut is marked.
 - The prompt and budgets are a first version, not tuned on any model.

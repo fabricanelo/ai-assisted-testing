@@ -39,6 +39,9 @@ jobs:
       - name: Install the browser for the demo
         run: npx playwright install --with-deps chromium
 
+      - name: Network diagnostic (what this browser reports as failed)
+        run: npm run diagnose:network
+
       - name: End-to-end test on the demo application
         run: npm run test:e2e
 

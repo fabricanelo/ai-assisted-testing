@@ -57,19 +57,22 @@ test('the turn budget ends the run, and the outputs are still written', async ()
   assert.equal(readFileSync(join(cfg.runDir, 'model-log.jsonl'), 'utf8').trim().split('\n').length, 3);
 });
 
-test('the token budget counts reported usage and ends the run', async () => {
+test('the token budget is checked before each call: it is never exceeded, and a wrap-up turn comes first', async () => {
   const model = new ScriptedModel(() => ({ toolCalls: [{ name: 'browser_snapshot', arguments: {} }], usage: { prompt: 90_000, completion: 10_000, reasoning: 4_000 } }));
   const s = await runAgent(base({ model, budgets: { maxTokens: 250_000 } }));
   assert.equal(s.stop_reason, 'token_budget');
-  assert.equal(s.turns, 3);
-  assert.deepEqual(s.tokens, { prompt: 270_000, completion: 30_000, reasoning: 12_000, turns_without_usage: 0, estimated_for_budget: 0 });
+  assert.ok(s.tokens.prompt + s.tokens.completion <= 250_000, `used ${s.tokens.prompt + s.tokens.completion}`);
+  assert.deepEqual(s.tokens, { prompt: 180_000, completion: 20_000, reasoning: 8_000, turns_without_usage: 0, estimated_for_budget: 0 });
+  assert.deepEqual(s.wrap_up, { entered: true, reason: 'token_budget', turns: 1 });
+  assert.equal(s.tool_calls, 1, 'in wrap-up the browser is no longer available');
 });
 
 test('a model that reports no usage is still held by the token budget, with the estimate kept apart', async () => {
-  const s = await runAgent(base({ budgets: { maxTokens: 1_500 } }));
+  const s = await runAgent(base({ budgets: { maxTokens: 40_000 }, maxOutputTokens: 512 }));
   assert.equal(s.stop_reason, 'token_budget');
   assert.equal(s.tokens.prompt, 0);
-  assert.ok(s.tokens.estimated_for_budget >= 1_500);
+  assert.equal(s.tokens.turns_without_usage, s.turns);
+  assert.ok(s.tokens.estimated_for_budget > 0 && s.tokens.estimated_for_budget <= 40_000);
 });
 
 test('the time budget ends the run', async () => {
@@ -200,7 +203,7 @@ test('the model log redacts anything shaped like a key, even if a model echoes o
 
 test('the versioned prompt file is exactly the prompt the loop sends', async () => {
   const { systemPrompt, DEFAULT_BUDGETS, PROMPT_VERSION } = await import('../src/agent/loop');
-  const file = readFileSync(join(__dirname, '..', 'agent', 'prompts', `${PROMPT_VERSION}.md`), 'utf8');
+  const file = readFileSync(join(__dirname, '..', 'agent', 'prompts', `${PROMPT_VERSION}.md`), 'utf8').replace(/\r\n/g, '\n'); // CRLF on a Windows checkout
   const block = file.match(/```text\n([\s\S]*)\n```/)![1];
   assert.equal(block, systemPrompt('{charter}', '{app_url}', DEFAULT_BUDGETS));
 });

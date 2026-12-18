@@ -4,7 +4,7 @@
   "description": "AI-assisted exploratory testing through Playwright MCP, with deterministic evidence, an evidence gate and blind human review.",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/gate.test.ts tests/review.test.ts tests/providers.test.ts tests/probe.test.ts tests/probe-agentic.test.ts tests/agent-loop.test.ts",
+    "test": "tsx --test tests/gate.test.ts tests/review.test.ts tests/providers.test.ts tests/probe.test.ts tests/probe-agentic.test.ts tests/agent-loop.test.ts tests/agent-v2.test.ts tests/compare-pilots.test.ts",
     "test:e2e": "tsx --test tests/session.e2e.test.ts tests/isolation.e2e.test.ts tests/isolation-advanced.e2e.test.ts tests/demo.e2e.test.ts tests/agent.e2e.test.ts",
     "demo": "tsx demo/run-demo.ts",
     "demo:agent": "tsx demo/scripted-agent.ts",
@@ -16,7 +16,8 @@
     "probe:agentic": "tsx scripts/probe-agentic.ts",
     "agent": "tsx scripts/run-agent.ts",
     "pilot": "tsx scripts/pilot.ts",
-    "diagnose:network": "tsx scripts/diagnose-network.ts"
+    "diagnose:network": "tsx scripts/diagnose-network.ts",
+    "compare:pilots": "tsx scripts/compare-pilots.ts"
   },
   "author": "Fabricio Canelo",
   "license": "MIT",
