@@ -23,14 +23,18 @@ import { installNetworkIsolation } from '../src/harness/session';
 import { startEgressProxy } from '../src/harness/egress-proxy';
 
 type Mode = 'none' | 'previous' | 'harness';
-const CALLS = [
-  ['GET', '/api/items', 200],
-  ['POST', '/api/items', 201],
-  ['PUT', '/api/items/1', 200],
-  ['DELETE', '/api/items/1', 204],
-  ['DELETE', '/api/items/3', 204], // 204 sent with content-type application/json and no-store, as many APIs do
-  ['DELETE', '/api/items/2', 200],
-] as const;
+const CALLS: { method: string; path: string; status: number; headers?: Record<string, string> }[] = [
+  { method: 'GET', path: '/api/items', status: 200 },
+  { method: 'POST', path: '/api/items', status: 201 },
+  { method: 'PUT', path: '/api/items/1', status: 200 },
+  { method: 'DELETE', path: '/api/items/1', status: 204 },
+  // 204 sent with content-type application/json and no-store, as many APIs do
+  { method: 'DELETE', path: '/api/items/3', status: 204 },
+  { method: 'DELETE', path: '/api/items/2', status: 200 },
+  { method: 'PUT', path: '/api/form/reset', status: 205 },
+  // a conditional request: the server answers 304 Not Modified
+  { method: 'GET', path: '/api/cached', status: 304, headers: { 'if-none-match': '"v1"' } },
+];
 
 export async function diagnose(mode: Mode) {
   const server = http.createServer((req, res) => {
@@ -38,11 +42,12 @@ export async function diagnose(mode: Mode) {
       res.setHeader('content-type', 'text/html');
       return res.end('<h1>Diagnostic</h1>');
     }
-    const call = CALLS.find(([m, p]) => m === req.method && p === req.url);
+    const call = CALLS.find((c) => c.method === req.method && c.path === req.url);
     if (!call) return res.writeHead(404).end();
-    if (call[1] === '/api/items/3') return res.writeHead(204, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end();
-    if (call[2] === 204) return res.writeHead(204).end();
-    res.writeHead(call[2], { 'content-type': 'application/json' });
+    if (call.path === '/api/items/3') return res.writeHead(204, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end();
+    if (call.status === 204 || call.status === 205) return res.writeHead(call.status).end();
+    if (call.status === 304) return res.writeHead(304, { etag: '"v1"' }).end();
+    res.writeHead(call.status, { 'content-type': 'application/json' });
     res.end('{"ok":true}');
   });
   const origin = await new Promise<string>((ok) => server.listen(0, '127.0.0.1', () => ok(`http://127.0.0.1:${(server.address() as { port: number }).port}`)));
@@ -66,18 +71,20 @@ export async function diagnose(mode: Mode) {
     await page.goto(`${origin}/`);
     const received = await page.evaluate(async (calls) => {
       const out: string[] = [];
-      for (const [method, path] of calls) {
+      for (const { method, path, headers } of calls) {
         try {
-          const r = await fetch(path, { method, headers: { 'content-type': 'application/json' }, body: method === 'GET' || method === 'DELETE' ? undefined : '{}' });
+          const r = await fetch(path, { method, headers: { 'content-type': 'application/json', ...(headers ?? {}) }, body: method === 'GET' || method === 'DELETE' ? undefined : '{}' });
           out.push(`${method} ${path} → ${r.status}`);
         } catch (e) {
           out.push(`${method} ${path} → error ${(e as Error).message}`);
         }
       }
       return out;
-    }, CALLS as unknown as [string, string, number][]);
+    }, CALLS);
     await page.waitForTimeout(500);
-    return { mode, received, reported_failed: failed, false_failures: failed.filter((f) => received.some((r) => r.startsWith(f.split(' (')[0]) && !r.includes('error'))).length };
+    // Which answer statuses were reported as failed although the page received them.
+    const falseByStatus = [...new Set(failed.flatMap((f) => (received.some((r) => r.startsWith(f.split(' (')[0]) && !r.includes('error')) ? [f.match(/answered (\d+)/)?.[1] ?? '?'] : [])))];
+    return { mode, received, reported_failed: failed, false_failures: failed.filter((f) => received.some((r) => r.startsWith(f.split(' (')[0]) && !r.includes('error'))).length, false_failure_statuses: falseByStatus };
   } finally {
     await browser.close();
     await proxy?.close();
@@ -90,7 +97,7 @@ async function main() {
   for (const mode of ['none', 'previous', 'harness'] as Mode[]) {
     const r = await diagnose(mode);
     console.log(`${mode.padEnd(9)} received: ${r.received.join(' | ')}`);
-    console.log(`${' '.repeat(9)} reported as failed: ${r.reported_failed.join(' | ') || 'none'}  → false failures: ${r.false_failures}\n`);
+    console.log(`${' '.repeat(9)} reported as failed: ${r.reported_failed.join(' | ') || 'none'}  → false failures: ${r.false_failures} (statuses: ${r.false_failure_statuses.join(', ') || 'none'})\n`);
   }
 }
 

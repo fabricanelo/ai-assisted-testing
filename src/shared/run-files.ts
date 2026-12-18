@@ -9,6 +9,8 @@ export function runPaths(runDir: string) {
     manifest: join(runDir, 'run-manifest.json'),
     actionLog: join(runDir, 'action-log.jsonl'),
     evidenceIndex: join(runDir, 'evidence-index.json'),
+    /** Events about the instrument itself (not about the application), kept for audit and never shown to the agent. */
+    instrumentEvents: join(runDir, 'instrument-events.jsonl'),
     evidenceDir: join(runDir, 'evidence'),
     mcpResponsesDir: join(runDir, 'mcp-responses'),
     agentOutput: join(runDir, 'agent-output.json'),

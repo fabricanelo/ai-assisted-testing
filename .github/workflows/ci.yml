@@ -78,5 +78,8 @@ jobs:
       - name: Network diagnostic (no isolation, previous isolation, current isolation)
         run: npm run diagnose:network
 
-      - name: Network isolation and agent loop end to end
-        run: npx tsx --test tests/isolation.e2e.test.ts tests/agent.e2e.test.ts
+      - name: Full end-to-end regression (harness, isolation, demo, agent loop)
+        run: npm run test:e2e
+
+      - name: Unit tests
+        run: npm test

@@ -113,9 +113,10 @@ export class McpSession {
   async start(): Promise<void> {
     mkdirSync(this.paths.mcpResponsesDir, { recursive: true });
     const origins = [new URL(this.options.appUrl).origin, ...this.options.allowedOrigins.map((o) => new URL(o).origin)];
-    this.proxy = await startEgressProxy(origins);
+    this.proxy = await startEgressProxy(origins, (request) => this.collector?.instrument({ kind: 'blocked_by_egress_proxy', request }));
     // Playwright sends loopback traffic through the proxy too (it adds <-loopback> to the bypass list).
-    this.browser = await chromium.launch({ proxy: { server: this.proxy.url } });
+    // WebRTC could send UDP around the proxy; this policy forbids UDP that does not go through a proxy.
+    this.browser = await chromium.launch({ proxy: { server: this.proxy.url }, args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] });
     this.context = await this.browser.newContext({ viewport: { width: 1280, height: 800 } });
     // The collector is attached BEFORE the MCP server gets the context, so it sees every event.
     this.collector = new EvidenceCollector(this.options.runId, this.options.runDir, this.context);
@@ -285,6 +286,7 @@ export class McpSession {
     const integrity = {
       evidence_index_sha256: sha256(readFileSync(this.paths.evidenceIndex)),
       action_log_sha256: existsSync(this.paths.actionLog) ? sha256(readFileSync(this.paths.actionLog)) : null,
+      instrument_events_sha256: existsSync(this.paths.instrumentEvents) ? sha256(readFileSync(this.paths.instrumentEvents)) : null,
     };
     writeJson(this.paths.manifest, {
       run_id: this.options.runId,
@@ -300,6 +302,7 @@ export class McpSession {
       playwright_mcp_version: packageVersion('@playwright/mcp'),
       playwright_version: packageVersion('playwright'),
       allowed_tools: [...ALLOWED_TOOLS],
+      network: { isolation: 'egress proxy plus blocking of other origins by URL', blocked_by_proxy: this.proxy?.blocked.length ?? 0 },
       // Caller-supplied metadata lives under its own key, so it can never replace a field the harness owns.
       ...(Object.keys(extra).length ? { extra } : {}),
       integrity,

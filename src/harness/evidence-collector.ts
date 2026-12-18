@@ -2,7 +2,7 @@ import type { BrowserContext, ConsoleMessage, Page, Request, Response } from 'pl
 import AxeBuilder from '@axe-core/playwright';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { runPaths, sha256, writeJson, type EvidenceItem, type EvidenceType } from '../shared/run-files';
+import { appendJsonLine, runPaths, sha256, writeJson, type EvidenceItem, type EvidenceType } from '../shared/run-files';
 
 type PendingEvent = { type: EvidenceType; page_url: string; summary: string; detail: unknown };
 
@@ -13,6 +13,19 @@ type PendingEvent = { type: EvidenceType; page_url: string; summary: string; det
  * causes in the browser (console errors, failed requests, page errors) is recorded
  * independently of what the agent says about it.
  */
+/**
+ * The page a request belongs to. Requests from a service worker have no frame, and the first request of a new
+ * tab is issued before its frame exists: in both cases Playwright throws, and an event handler must not.
+ */
+export function pageUrlOf(req: Request): string {
+  try {
+    return req.frame().page()?.url() ?? '';
+  } catch {
+    const worker = req.serviceWorker();
+    return worker ? `service worker ${worker.url()}` : '(no page yet)';
+  }
+}
+
 export class EvidenceCollector {
   private readonly items: EvidenceItem[] = [];
   private pending: PendingEvent[] = [];
@@ -117,27 +130,48 @@ export class EvidenceCollector {
     const req = res.request();
     this.pending.push({
       type: 'http_error',
-      page_url: req.frame()?.page()?.url() ?? '',
+      page_url: pageUrlOf(req),
       summary: `HTTP ${res.status()} for ${req.method()} ${res.url()}`.slice(0, 300),
       detail: { method: req.method(), url: res.url(), status: res.status(), status_text: res.statusText() },
     });
   }
 
   /**
-   * Chromium reports a request answered with a status that has no body (204, 205, 304) as a failed load
-   * (net::ERR_ABORTED), although the page received the answer. Seen on Windows and on Linux CI runners: the
-   * first pilot logged every successful DELETE as failed, and the model took it as a failed return. Such a
-   * request completed, so it is not evidence of a failure. Any other failure is recorded, and when an answer
-   * had arrived before the load was aborted, its status is part of the record.
+   * Answer statuses after which Chromium reports the request as a failed load (net::ERR_ABORTED) although the
+   * page received the answer. 204 is verified on Windows and on Linux CI runners (npm run diagnose:network);
+   * other statuses are added only once the diagnostic shows the same behavior for them.
+   */
+  static readonly BODILESS_ABORT_STATUSES = [204];
+
+  /** Records an event about the instrument, not the application. Kept in the run, never shown to the agent. */
+  instrument(event: Record<string, unknown>): void {
+    appendJsonLine(this.paths.instrumentEvents, { at: new Date().toISOString(), ...event });
+  }
+
+  /**
+   * In the first pilot every successful DELETE (answered 204) was logged as failed, and the model took it as a
+   * failed return. Such a report is kept in instrument-events.jsonl, with the original error, and is not
+   * evidence of a failure. Any other failure is recorded as evidence, with the HTTP status if an answer had arrived.
    */
   private onRequestFailed(req: Request): void {
     const error = req.failure()?.errorText ?? 'unknown';
     const status = this.answered.get(req);
-    if (status !== undefined && [204, 205, 304].includes(status) && error.includes('ERR_ABORTED')) return;
+    if (status !== undefined && EvidenceCollector.BODILESS_ABORT_STATUSES.includes(status) && error.includes('ERR_ABORTED')) {
+      this.instrument({
+        kind: 'answer_reported_as_failed_load',
+        classification: 'instrumental: the page received the answer; not presented to the agent',
+        method: req.method(),
+        url: req.url(),
+        status_received: status,
+        original_error: error,
+        page_url: pageUrlOf(req),
+      });
+      return;
+    }
     const after = status !== undefined ? `, after an HTTP ${status} answer` : '';
     this.pending.push({
       type: 'request_failed',
-      page_url: req.frame()?.page()?.url() ?? '',
+      page_url: pageUrlOf(req),
       summary: `Request failed: ${req.method()} ${req.url()} (${error}${after})`.slice(0, 300),
       detail: { method: req.method(), url: req.url(), error, ...(status !== undefined ? { status_received: status } : {}) },
     });

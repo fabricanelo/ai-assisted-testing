@@ -5,7 +5,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/gate.test.ts tests/review.test.ts tests/providers.test.ts tests/probe.test.ts tests/probe-agentic.test.ts tests/agent-loop.test.ts",
-    "test:e2e": "tsx --test tests/session.e2e.test.ts tests/isolation.e2e.test.ts tests/demo.e2e.test.ts tests/agent.e2e.test.ts",
+    "test:e2e": "tsx --test tests/session.e2e.test.ts tests/isolation.e2e.test.ts tests/isolation-advanced.e2e.test.ts tests/demo.e2e.test.ts tests/agent.e2e.test.ts",
     "demo": "tsx demo/run-demo.ts",
     "demo:agent": "tsx demo/scripted-agent.ts",
     "session": "tsx scripts/start-session.ts",

@@ -18,12 +18,13 @@ export function blockedMessage(origin: string): string {
   return `Blocked by the test harness: ${origin} is outside the application under test.`;
 }
 
-export async function startEgressProxy(origins: string[]): Promise<EgressProxy> {
+export async function startEgressProxy(origins: string[], onBlocked: (request: string) => void = () => {}): Promise<EgressProxy> {
   const allowed = new Set(origins.map((o) => new URL(o).origin));
   const blocked: string[] = [];
   const sockets = new Set<net.Socket>();
 
   const server = http.createServer((req, res) => {
+    req.socket.on('error', () => {});
     let target: URL;
     try {
       target = new URL(req.url ?? '');
@@ -33,6 +34,7 @@ export async function startEgressProxy(origins: string[]): Promise<EgressProxy> 
     }
     if (!allowed.has(target.origin)) {
       blocked.push(`${req.method} ${target.origin}${target.pathname}`);
+      onBlocked(blocked[blocked.length - 1]);
       res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
       res.end(blockedMessage(target.origin));
       return;
@@ -56,21 +58,33 @@ export async function startEgressProxy(origins: string[]): Promise<EgressProxy> 
 
   // Tunnels (https, websockets): only to an allowed host and port.
   server.on('connect', (req, socket: net.Socket, head) => {
-    const [host, port] = (req.url ?? '').split(':');
-    const ok = [`https://${host}:${port}`, `http://${host}:${port}`].some((o) => allowed.has(new URL(o).origin));
+    socket.on('error', () => {});
+    let host = '';
+    let port = 0;
+    try {
+      const target = new URL(`http://${req.url ?? ''}`); // host:port, [v6]:port included
+      host = target.hostname.replace(/^\[|\]$/g, '');
+      port = Number(target.port || 80);
+    } catch {
+      socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+      return;
+    }
+    const hostPart = net.isIPv6(host) ? `[${host}]` : host;
+    const ok = [`https://${hostPart}:${port}`, `http://${hostPart}:${port}`].some((o) => allowed.has(new URL(o).origin));
     if (!ok) {
       blocked.push(`CONNECT ${req.url}`);
+      onBlocked(blocked[blocked.length - 1]);
       socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
       return;
     }
-    const upstream = net.connect(Number(port), host, () => {
+    const upstream = net.connect(port, host, () => {
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
       upstream.write(head);
       upstream.pipe(socket);
       socket.pipe(upstream);
     });
     upstream.on('error', () => socket.destroy());
-    socket.on('error', () => upstream.destroy());
+    socket.on('close', () => upstream.destroy());
   });
   server.on('connection', (s) => {
     sockets.add(s);
